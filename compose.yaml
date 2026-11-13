@@ -1,8 +1,8 @@
 # Runs DockGUI itself. Every setting is an environment variable here; there is no settings screen.
 services:
   dockgui:
-    build: .
-    image: dockgui
+    # Built by GitHub Actions on every push to main. To run your own checkout instead, replace this line with `build: .`
+    image: ghcr.io/tobiaskiehnlein/dockgui:latest
     restart: unless-stopped
     ports:
       - "5080:5080"

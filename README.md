@@ -9,8 +9,10 @@ The design is in [docs/design.md](docs/design.md), the work list in [ROADMAP.md]
 [compose.yaml](compose.yaml) runs DockGUI itself. Adjust the stacks folder, then:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
+
+It pulls the image that GitHub Actions publishes to `ghcr.io/tobiaskiehnlein/dockgui`. While that image is private, run `docker login ghcr.io` on the host first.
 
 Open `http://<host>:5080`. The first login sets the local admin password.
 
