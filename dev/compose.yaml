@@ -1,0 +1,22 @@
+# A mock OpenID Connect provider for development and tests. Run it only on local Docker Desktop.
+# Its login page takes any username: "alice" is in the "admins" group, everyone else is not.
+name: dockgui-dev
+services:
+  oidc:
+    image: ghcr.io/navikt/mock-oauth2-server:6.1.5
+    ports:
+      - "127.0.0.1:9980:8080"
+    environment:
+      JSON_CONFIG: |
+        {
+          "interactiveLogin": true,
+          "tokenCallbacks": [
+            {
+              "issuerId": "default",
+              "requestMappings": [
+                { "requestParam": "subject", "match": "alice", "claims": { "preferred_username": "$${subject}", "groups": ["admins"] } },
+                { "requestParam": "subject", "match": ".*", "claims": { "preferred_username": "$${subject}", "groups": ["users"] } }
+              ]
+            }
+          ]
+        }

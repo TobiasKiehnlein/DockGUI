@@ -1,0 +1,114 @@
+// The tRPC router. `web` imports only its type. Every stack route carries a host ID.
+import { on } from 'node:events'
+import { initTRPC, tracked, TRPCError } from '@trpc/server'
+import type { createAdmin, createLimiter } from './auth.ts'
+import type { Config } from './config.ts'
+import { EngineError, type Engine } from './engine/index.ts'
+import * as s from './schema.ts'
+import type { ActivityEvent, Stack, User } from './schema.ts'
+
+export type * from './schema.ts'
+
+export type App = {
+  config: Config
+  hosts: { local: Engine }
+  admin: ReturnType<typeof createAdmin>
+  limiter: ReturnType<typeof createLimiter>
+}
+
+export type Context = {
+  app: App
+  user: User | null
+  startSession: (user: User) => void
+  endSession: () => void
+}
+
+const t = initTRPC.context<Context>().create({
+  // Proxies drop idle connections; a ping every 15 s keeps the streams open.
+  sse: { ping: { enabled: true, intervalMs: 15_000 }, client: { reconnectAfterInactivityMs: 45_000 } },
+})
+
+/** Turn the engine's own errors into the matching HTTP status. */
+const engineErrors = t.middleware(async ({ next }) => {
+  const result = await next()
+  if (!result.ok && result.error.cause instanceof EngineError)
+    throw new TRPCError({ code: result.error.cause.code, message: result.error.cause.message })
+  return result
+})
+
+const open = t.procedure
+const signedIn = t.procedure.use(engineErrors).use(({ ctx, next }) => {
+  if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Sign in first' })
+  return next({ ctx: { user: ctx.user } })
+})
+const onHost = signedIn.input(s.hostInput).use(({ ctx, input, next }) => next({ ctx: { engine: ctx.app.hosts[input.host] } }))
+
+export const appRouter = t.router({
+  auth: t.router({
+    state: open.query(async ({ ctx }) => ({
+      user: ctx.user,
+      oidc: !!ctx.app.config.oidc,
+      local: ctx.app.config.hideLocalLogin ? ('hidden' as const) : (await ctx.app.admin.needsSetup()) ? ('setup' as const) : ('login' as const),
+    })),
+
+    /** Local admin. If no password exists yet, this first login sets it. */
+    login: open.input(s.loginInput).mutation(async ({ ctx, input }) => {
+      const { admin, limiter, config } = ctx.app
+      if (config.hideLocalLogin) throw new TRPCError({ code: 'FORBIDDEN', message: 'Local login is switched off' })
+      const wait = limiter.wait()
+      if (wait) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: `Too many attempts. Try again in ${Math.ceil(wait / 1000)} seconds.` })
+      if ((await admin.needsSetup()) && input.password.length < 8)
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Choose a password of at least 8 characters' })
+      if (!(await admin.login(input.password))) {
+        limiter.fail()
+        throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Wrong password' })
+      }
+      const user: User = { name: 'admin', via: 'local' }
+      ctx.startSession(user)
+      return user
+    }),
+
+    logout: open.mutation(({ ctx }) => ctx.endSession()),
+  }),
+
+  stacks: t.router({
+    list: onHost.query(({ ctx }) => ctx.engine.stacks()),
+
+    /** The whole list, again on every change on disk or in Docker. */
+    watch: onHost.subscription(async function* ({ ctx, signal }): AsyncGenerator<Stack[]> {
+      yield* ctx.engine.watch(signal!)
+    }),
+
+    files: onHost.input(s.stackInput).query(({ ctx, input }) => ctx.engine.files(input.stack)),
+    create: onHost.input(s.createInput).mutation(({ ctx, input }) => ctx.engine.create(input.name)),
+    save: onHost.input(s.saveInput).mutation(({ ctx, input }) => ctx.engine.save(input.stack, input, ctx.user.name)),
+    /** Save, validate, and deploy if valid. The deploy itself is followed in the activity stream. */
+    deploy: onHost.input(s.saveInput).mutation(({ ctx, input }) => ctx.engine.deploy(input.stack, input, ctx.user.name)),
+    run: onHost.input(s.actionInput).mutation(({ ctx, input }) => ctx.engine.act(input.stack, input.action, ctx.user.name)),
+    delete: onHost.input(s.deleteInput).mutation(({ ctx, input }) => ctx.engine.remove(input.stack, input.confirm, ctx.user.name)),
+  }),
+
+  logs: t.router({
+    history: onHost.input(s.logHistoryInput).query(({ ctx, input }) => ctx.engine.logHistory(input.stack, input)),
+
+    /** Batches of new lines. The event ID is the newest timestamp, so a reconnect resumes there. */
+    follow: onHost.input(s.logFollowInput).subscription(async function* ({ ctx, input, signal }) {
+      for await (const batch of ctx.engine.followLogs(input.stack, input.lastEventId ?? null, signal!)) yield tracked(batch.at(-1)!.ts, batch)
+    }),
+  }),
+
+  activity: t.router({
+    /** Everything the command runner remembers, then each change as it happens. */
+    watch: onHost.subscription(async function* ({ ctx, signal }): AsyncGenerator<ActivityEvent> {
+      const events = on(ctx.engine.activity.events, 'activity', { signal })
+      yield { type: 'snapshot', commands: ctx.engine.activity.list() }
+      try {
+        for await (const [event] of events) yield event as ActivityEvent
+      } catch (e) {
+        if (!signal?.aborted) throw e
+      }
+    }),
+  }),
+})
+
+export type AppRouter = typeof appRouter

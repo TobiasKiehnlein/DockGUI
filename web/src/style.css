@@ -1,0 +1,788 @@
+/* The look is docs/mockups/index.html: its tokens and component classes, carried over as they are. */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/dm-sans/opsz.css';
+@import '@fontsource/dm-mono/400.css';
+@import '@fontsource/dm-mono/500.css';
+
+/* ---------- tokens ---------- */
+:root {
+  --blue: #1d63ed; /* Docker "Moby Blue" */
+  --font: 'DM Sans Variable', 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'DM Mono', ui-monospace, Menlo, Consolas, monospace;
+  --blue-soft: color-mix(in srgb, var(--blue) 11%, transparent);
+
+  --ink: #00084d; /* Docker "Dark Blue" */
+  --muted: #5f6c8f;
+  --faint: #93a0bf;
+  --page: radial-gradient(1100px 520px at 12% -8%, #ffffff 0%, rgba(255, 255, 255, 0) 62%), linear-gradient(180deg, #e9f0fc 0%, #dce7fa 100%);
+  --card: rgba(255, 255, 255, 0.66);
+  --card-edge: rgba(255, 255, 255, 0.95);
+  --solid: #ffffff;
+  --shadow: 0 1px 2px rgba(0, 8, 77, 0.04), 0 14px 34px -18px rgba(0, 8, 77, 0.18);
+  --field: rgba(255, 255, 255, 0.6);
+  --line: rgba(0, 8, 77, 0.07);
+  --blue-text: color-mix(in srgb, var(--blue) 88%, #00084d);
+  --ok-bg: #dff5e8;
+  --ok: #157f4a;
+  --warn-bg: #fff0d6;
+  --warn: #a9650a;
+  --off-bg: #e6ebf5;
+  --off: #66728f;
+  --err: #c0392b;
+  --violet: #7353db;
+  --sky: #1f86c2;
+  --code-str: #3c4a70;
+  --hl: #ffe7ad;
+
+  /* Not in the mockup: surfaces that sit above the page (dialogs, the drawer), and two more service colours. */
+  --pop: rgba(246, 249, 255, 0.86);
+  --scrim: rgba(0, 8, 77, 0.22);
+  --err-bg: #fbe4e1;
+  --teal: #0f857c;
+  --pink: #b93d77;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #e9eefb;
+    --muted: #93a1c4;
+    --faint: #62709a;
+    --page: radial-gradient(1000px 520px at 12% -10%, color-mix(in srgb, var(--blue) 20%, transparent) 0%, transparent 62%), linear-gradient(180deg, #03050f 0%, #060a1c 100%);
+    --card: rgba(255, 255, 255, 0.05);
+    --card-edge: rgba(255, 255, 255, 0.09);
+    --solid: rgba(255, 255, 255, 0.13);
+    --shadow: 0 14px 34px -18px rgba(0, 0, 0, 0.6);
+    --field: rgba(255, 255, 255, 0.06);
+    --line: rgba(255, 255, 255, 0.08);
+    --blue-text: color-mix(in srgb, var(--blue) 55%, white);
+    --ok-bg: rgba(52, 199, 123, 0.16);
+    --ok: #5fd79b;
+    --warn-bg: rgba(255, 184, 77, 0.16);
+    --warn: #f5c065;
+    --off-bg: rgba(255, 255, 255, 0.08);
+    --off: #a3aecb;
+    --err: #ff8e84;
+    --violet: #a692f2;
+    --sky: #6cc4f2;
+    --code-str: #c4cee8;
+    --hl: rgba(255, 196, 77, 0.3);
+
+    --pop: rgba(13, 19, 40, 0.86);
+    --scrim: rgba(0, 0, 0, 0.5);
+    --err-bg: rgba(255, 120, 108, 0.16);
+    --teal: #5fd7cb;
+    --pink: #f29bc1;
+  }
+}
+
+/* Tailwind and shadcn-vue read the same tokens. */
+@theme inline {
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+  --color-background: var(--pop);
+  --color-foreground: var(--ink);
+  --color-popover: var(--pop);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--blue);
+  --color-primary-foreground: #ffffff;
+  --color-secondary: var(--line);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--line);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--line);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--err);
+  --color-border: var(--card-edge);
+  --color-input: var(--card-edge);
+  --color-ring: var(--blue);
+  --color-ink: var(--ink);
+  --color-faint: var(--faint);
+  --color-blue: var(--blue);
+  --color-blue-text: var(--blue-text);
+  --color-err: var(--err);
+  --color-warn: var(--warn);
+  --color-ok: var(--ok);
+}
+
+/* ---------- base ---------- */
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+    margin: 0;
+  }
+  body {
+    background: var(--page) fixed;
+    color: var(--ink);
+    font: 400 14.5px/1.45 var(--font);
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+  a {
+    color: var(--blue-text);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--blue) 28%, transparent);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--faint) 55%, transparent) transparent;
+  }
+}
+
+@layer components {
+  .card {
+    background: var(--card);
+    border: 1px solid var(--card-edge);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+  }
+  .pill {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .pill.ok {
+    background: var(--ok-bg);
+    color: var(--ok);
+  }
+  .pill.warn {
+    background: var(--warn-bg);
+    color: var(--warn);
+  }
+  .pill.off {
+    background: var(--off-bg);
+    color: var(--off);
+  }
+  .pill.err {
+    background: var(--err-bg);
+    color: var(--err);
+  }
+  button.pill {
+    border: 0;
+  }
+  .dim {
+    color: var(--muted);
+  }
+
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    background: var(--line);
+    border-radius: 10px;
+  }
+  .seg button {
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+  }
+  .seg button[aria-pressed='true'],
+  .seg button[aria-selected='true'] {
+    background: var(--solid);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0, 8, 77, 0.1);
+  }
+
+  .btn {
+    padding: 8px 16px;
+    border-radius: 11px;
+    background: var(--card);
+    border: 1px solid var(--card-edge);
+    box-shadow: var(--shadow);
+    font-weight: 500;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .btn.primary {
+    background: var(--blue);
+    border-color: transparent;
+    color: #fff;
+    box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--blue) 80%, transparent);
+  }
+  .btn.quiet {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--err);
+  }
+  .btn.danger {
+    background: var(--err);
+    border-color: transparent;
+    color: #fff;
+    box-shadow: none;
+  }
+  @media (prefers-color-scheme: dark) {
+    .btn.danger {
+      color: #1a0503;
+    }
+  }
+  .btn.small {
+    padding: 5px 13px;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border-radius: 11px;
+    background: var(--card);
+    border: 1px solid var(--card-edge);
+    box-shadow: var(--shadow);
+  }
+  .chip-icon {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: var(--blue-soft);
+    color: var(--blue-text);
+    flex: none;
+  }
+
+  /* ---------- layout ---------- */
+  .app {
+    display: grid;
+    grid-template-columns: 256px minmax(0, 1fr);
+    gap: 20px;
+    padding: 18px 20px 20px;
+    height: 100dvh;
+  }
+
+  .side {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 4px 0;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .brand .logo {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    background: var(--blue-soft);
+    color: var(--blue-text);
+  }
+  .side-tools {
+    display: flex;
+    gap: 8px;
+  }
+  .field {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    height: 36px;
+    background: var(--field);
+    border: 1px solid var(--card-edge);
+    border-radius: 11px;
+    color: var(--faint);
+  }
+  .field input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: none;
+    outline: none;
+    color: var(--ink);
+  }
+  .field input::placeholder {
+    color: var(--faint);
+  }
+  .field:focus-within {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+
+  .stacks {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .stack {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 11px;
+    color: color-mix(in srgb, var(--ink) 82%, transparent);
+    font-weight: 400;
+  }
+  .stack:hover {
+    background: var(--line);
+  }
+  .stack .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex: none;
+  }
+  .stack[data-state='stopped'] .dot {
+    background: none;
+    box-shadow: inset 0 0 0 1.5px var(--faint);
+  }
+  .stack .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .stack .count {
+    padding: 1px 9px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--blue-soft);
+    color: var(--blue-text);
+  }
+  .stack[aria-current] {
+    background: var(--blue);
+    color: #fff;
+    font-weight: 500;
+    box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--blue) 80%, transparent);
+  }
+  .stack[aria-current] .dot {
+    background: #fff;
+  }
+  .stack[aria-current][data-state='stopped'] .dot {
+    background: none;
+    box-shadow: inset 0 0 0 1.5px #fff;
+  }
+  .stack[aria-current] .pill,
+  .stack[aria-current] .count {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+  }
+  .group {
+    padding: 14px 12px 6px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+
+  .user {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+  .avatar {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--blue-soft);
+    color: var(--blue-text);
+    font-weight: 600;
+    flex: none;
+  }
+  .user small {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .detail {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+  }
+  /* Title left, actions right. A grid rather than the mockup's wrapping flex row, so a long folder
+     path is cut short instead of pushing the buttons onto a second line. */
+  .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px 20px;
+    padding-top: 2px;
+  }
+  .title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    min-width: 0;
+  }
+  .title h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+  }
+  .title .path {
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 0;
+    font: 12.5px var(--mono);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .services {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 16px;
+  }
+  .svc {
+    padding: 16px 18px;
+    min-width: 0;
+  }
+  .svc-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+  }
+  .svc-top .chip-icon {
+    margin-left: auto;
+  }
+  .svc-name {
+    font-size: 16px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .svc-image {
+    margin-top: 2px;
+    font: 12px var(--mono);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .svc-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin-top: 14px;
+    font-size: 12.5px;
+  }
+  .svc-foot .push {
+    margin-left: auto;
+  }
+
+  .work {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+    flex: 1 0 340px;
+    min-height: 0;
+  }
+  .work.single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .pane-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 14px 16px 10px;
+  }
+  .pane-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .pane-head .push {
+    margin-left: auto;
+  }
+  .pane-head .field {
+    flex: 0 1 180px;
+    height: 32px;
+  }
+  .legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border: 0;
+    border-radius: 99px;
+    background: none;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .legend[aria-pressed='true'] {
+    background: var(--line);
+    color: var(--ink);
+  }
+  .legend i {
+    width: 8px;
+    height: 8px;
+    border-radius: 3px;
+    background: var(--svc);
+  }
+  .scroll {
+    flex: 1;
+    overflow: auto;
+    padding: 2px 0 14px;
+    font: 12.5px/1.7 var(--mono);
+  }
+
+  /* Log lines are ordinary page text, not a terminal. */
+  .logline {
+    display: grid;
+    grid-template-columns: 5.2em var(--svc-width, 6.2em) max-content;
+    gap: 0 10px;
+    padding: 0 16px;
+    white-space: pre;
+    /* ponytail: the browser skips layout for off-screen lines; switch to a virtual list if 50,000 lines ever feel slow. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1.7em;
+  }
+  .logs.no-time .logline {
+    grid-template-columns: var(--svc-width, 6.2em) max-content;
+  }
+  .logs.wrap .logline {
+    grid-template-columns: 5.2em var(--svc-width, 6.2em) minmax(0, 1fr);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .logs.wrap.no-time .logline {
+    grid-template-columns: var(--svc-width, 6.2em) minmax(0, 1fr);
+  }
+  .logline time {
+    color: var(--faint);
+  }
+  .logline .svc-tag {
+    color: var(--svc);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .logline .warn {
+    color: var(--warn);
+    font-weight: 500;
+  }
+  .logline .error {
+    color: var(--err);
+    font-weight: 500;
+  }
+  .logline mark,
+  .output mark {
+    background: var(--hl);
+    color: inherit;
+    border-radius: 3px;
+  }
+  .logline.current mark {
+    outline: 1.5px solid var(--warn);
+  }
+
+  .activity {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    padding: 10px 16px 10px 10px;
+    font-size: 13.5px;
+  }
+  .activity code,
+  code.cmd {
+    font: 12.5px var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .activity .push {
+    margin-left: auto;
+  }
+
+  .notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px 10px;
+    padding: 10px 14px;
+    font-size: 13.5px;
+  }
+  .notice .pill {
+    margin-top: 1px;
+  }
+  /* the text beside the pill takes the rest of the row and wraps inside it */
+  .notice > .pill + * {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+  .notice pre {
+    margin: 0;
+    font: 12.5px/1.6 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* a notice inside a pane */
+  .notice.nested {
+    margin: 0 16px 10px;
+    border-radius: 11px;
+    background: var(--line);
+  }
+
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--blue-text);
+    font-weight: 500;
+  }
+
+  .output {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: var(--line);
+    font: 12px/1.6 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 320px;
+    overflow: auto;
+  }
+
+  /* dialogs and the drawer: the mockup's card, made dense enough to sit over the page */
+  .surface {
+    background: var(--pop);
+    backdrop-filter: blur(22px) saturate(1.4);
+    border: 1px solid var(--card-edge);
+    box-shadow: var(--shadow), 0 30px 80px -30px rgba(0, 8, 77, 0.35);
+    color: var(--ink);
+  }
+  .scrim {
+    background: var(--scrim);
+    backdrop-filter: blur(2px);
+  }
+  .textbox {
+    width: 100%;
+    height: 38px;
+    padding: 0 12px;
+    background: var(--field);
+    border: 1px solid var(--card-edge);
+    border-radius: 11px;
+    color: var(--ink);
+    outline: none;
+  }
+  .textbox:focus-visible {
+    outline: 2px solid var(--blue);
+    outline-offset: 2px;
+  }
+  .textbox::placeholder {
+    color: var(--faint);
+  }
+
+  @media (max-width: 900px) {
+    .app {
+      grid-template-columns: 1fr;
+      height: auto;
+    }
+    .stacks {
+      max-height: 290px;
+    }
+    .top {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .title .path {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .detail {
+      overflow: visible;
+    }
+    .work {
+      grid-template-columns: 1fr;
+      flex: none;
+    }
+    .pane {
+      max-height: 62vh;
+      min-height: 300px;
+    }
+    /* On a phone, logs come before the editor: the editor is desktop-first. */
+    .work .pane:has(.logs) {
+      order: -1;
+    }
+  }
+}
+
+/* One colour per service, in order, for the log legend and the service column. */
+.s0 { --svc: var(--blue-text); }
+.s1 { --svc: var(--violet); }
+.s2 { --svc: var(--sky); }
+.s3 { --svc: var(--teal); }
+.s4 { --svc: var(--pink); }
+.s5 { --svc: var(--warn); }
+
+/* ANSI colours for log lines and command output, tuned to both themes. */
+:root {
+  --ansi-0: var(--ink);
+  --ansi-1: var(--err);
+  --ansi-2: var(--ok);
+  --ansi-3: var(--warn);
+  --ansi-4: var(--blue-text);
+  --ansi-5: var(--violet);
+  --ansi-6: var(--sky);
+  --ansi-7: var(--muted);
+}

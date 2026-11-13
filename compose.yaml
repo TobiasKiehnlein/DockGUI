@@ -1,0 +1,35 @@
+# Runs DockGUI itself. Every setting is an environment variable here; there is no settings screen.
+services:
+  dockgui:
+    build: .
+    image: dockgui
+    restart: unless-stopped
+    ports:
+      - "5080:5080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Use the same path on both sides. If they differ, DockGUI still starts, but warns on every
+      # stack with a relative bind mount (./data:/data), because Docker resolves those on the host.
+      - /opt/stacks:/opt/stacks
+      - data:/data
+    environment:
+      DOCKGUI_STACKS_DIR: /opt/stacks
+      DOCKGUI_DATA_DIR: /data
+      # DOCKGUI_PORT: "5080"
+
+      # Needed for OIDC: the address people type, without a trailing slash.
+      # DOCKGUI_PUBLIC_URL: https://dockgui.example.com
+      # DOCKGUI_OIDC_ISSUER: https://auth.example.com/application/o/dockgui/
+      # DOCKGUI_OIDC_CLIENT_ID: dockgui
+      # DOCKGUI_OIDC_CLIENT_SECRET: ""
+      # Only members of this group get in. The claim it is read from defaults to "groups".
+      # DOCKGUI_OIDC_GROUP: admins
+      # DOCKGUI_OIDC_GROUP_CLAIM: groups
+
+      # The local admin is the break-glass account. Without a hash, the first login sets the password.
+      # Create one with: docker compose run --rm dockgui hash-password
+      # DOCKGUI_ADMIN_PASSWORD_HASH: ""
+      # DOCKGUI_HIDE_LOCAL_LOGIN: "true"
+
+volumes:
+  data:

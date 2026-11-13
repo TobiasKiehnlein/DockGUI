@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DockGUI look</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap" rel="stylesheet">
+<style>
+/* ---------- tokens ---------- */
+:root {
+  --blue: #1D63ED;            /* Docker "Moby Blue", from docker.com brand guidelines */
+  --font: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "DM Mono", ui-monospace, Menlo, Consolas, monospace;
+  --blue-soft: color-mix(in srgb, var(--blue) 11%, transparent);
+}
+
+[data-theme="light"] {
+  --ink: #00084D;             /* Docker "Dark Blue" */
+  --muted: #5F6C8F; --faint: #93A0BF;
+  --page: radial-gradient(1100px 520px at 12% -8%, #FFFFFF 0%, rgba(255,255,255,0) 62%), linear-gradient(180deg, #E9F0FC 0%, #DCE7FA 100%);
+  --card: rgba(255,255,255,.66); --card-edge: rgba(255,255,255,.95); --solid: #FFFFFF;
+  --shadow: 0 1px 2px rgba(0,8,77,.04), 0 14px 34px -18px rgba(0,8,77,.18);
+  --field: rgba(255,255,255,.6); --line: rgba(0,8,77,.07);
+  --blue-text: color-mix(in srgb, var(--blue) 88%, #00084D);
+  --ok-bg: #DFF5E8; --ok: #157F4A; --warn-bg: #FFF0D6; --warn: #A9650A;
+  --off-bg: #E6EBF5; --off: #66728F; --err: #C0392B;
+  --violet: #7353DB; --sky: #1F86C2; --code-str: #3C4A70; --hl: #FFE7AD;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #E9EEFB; --muted: #93A1C4; --faint: #62709A;
+  --page: radial-gradient(1000px 520px at 12% -10%, color-mix(in srgb, var(--blue) 20%, transparent) 0%, transparent 62%), linear-gradient(180deg, #03050F 0%, #060A1C 100%);
+  --card: rgba(255,255,255,.05); --card-edge: rgba(255,255,255,.09); --solid: rgba(255,255,255,.13);
+  --shadow: 0 14px 34px -18px rgba(0,0,0,.6);
+  --field: rgba(255,255,255,.06); --line: rgba(255,255,255,.08);
+  --blue-text: color-mix(in srgb, var(--blue) 55%, white);
+  --ok-bg: rgba(52,199,123,.16); --ok: #5FD79B; --warn-bg: rgba(255,184,77,.16); --warn: #F5C065;
+  --off-bg: rgba(255,255,255,.08); --off: #A3AECB; --err: #FF8E84;
+  --violet: #A692F2; --sky: #6CC4F2; --code-str: #C4CEE8; --hl: rgba(255,196,77,.3);
+}
+
+/* ---------- base ---------- */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--page) fixed; color: var(--ink); font: 400 14.5px/1.45 var(--font); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--blue-text); text-decoration: none; font-weight: 500; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+.card { background: var(--card); border: 1px solid var(--card-edge); border-radius: 18px; box-shadow: var(--shadow); }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.pill.off { background: var(--off-bg); color: var(--off); }
+.dim { color: var(--muted); }
+
+.seg { display: inline-flex; padding: 3px; background: var(--line); border-radius: 10px; }
+.seg button { padding: 4px 12px; border: 0; border-radius: 8px; background: none; color: var(--muted); }
+.seg button[aria-pressed="true"], .seg button[aria-selected="true"] { background: var(--solid); color: var(--ink); box-shadow: 0 1px 2px rgba(0,8,77,.1); }
+
+.btn { padding: 8px 16px; border-radius: 11px; background: var(--card); border: 1px solid var(--card-edge); box-shadow: var(--shadow); font-weight: 500; }
+.btn.primary { background: var(--blue); border-color: transparent; color: #fff; box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--blue) 80%, transparent); }
+.btn.quiet { background: none; border-color: transparent; box-shadow: none; color: var(--err); }
+.btn.small { padding: 5px 13px; }
+.icon-btn { width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border-radius: 11px; background: var(--card); border: 1px solid var(--card-edge); box-shadow: var(--shadow); }
+.chip-icon { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: var(--blue-soft); color: var(--blue-text); }
+
+.options { height: 44px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 20px; font-size: 12px; color: var(--muted); overflow-x: auto; white-space: nowrap; }
+
+/* ---------- layout ---------- */
+.app { display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 20px; padding: 0 20px 20px; height: calc(100dvh - 44px); }
+
+.side { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 4px 0; font-size: 17px; font-weight: 600; }
+.brand .logo { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 10px; background: var(--blue-soft); color: var(--blue-text); }
+.side-tools { display: flex; gap: 8px; }
+.field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 36px; background: var(--field); border: 1px solid var(--card-edge); border-radius: 11px; color: var(--faint); }
+.field input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--ink); }
+.field input::placeholder { color: var(--faint); }
+.field:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+.stacks { list-style: none; margin: 0; padding: 0; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.stack { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 11px; color: color-mix(in srgb, var(--ink) 82%, transparent); font-weight: 400; }
+.stack:hover { background: var(--line); }
+.stack .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+.stack[data-state="stopped"] .dot { background: none; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.stack .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack .count { padding: 1px 9px; border-radius: 99px; font-size: 12px; font-weight: 500; background: var(--blue-soft); color: var(--blue-text); }
+.stack[aria-current] { background: var(--blue); color: #fff; font-weight: 500; box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--blue) 80%, transparent); }
+.stack[aria-current] .dot { background: #fff; }
+.stack[aria-current] .pill, .stack[aria-current] .count { background: rgba(255,255,255,.22); color: #fff; }
+.group { padding: 14px 12px 6px; font-size: 12px; color: var(--faint); }
+
+.user { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.avatar { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: var(--blue-soft); color: var(--blue-text); font-weight: 600; }
+.user small { display: block; color: var(--muted); font-size: 12px; }
+
+.detail { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 16px; min-height: 0; min-width: 0; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding-top: 2px; }
+.title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.title h1 { margin: 0; font-size: 24px; font-weight: 500; letter-spacing: -.01em; line-height: 1.2; }
+.title .path { flex-basis: 100%; margin: 0; font: 12.5px var(--mono); color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.services { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+.svc { padding: 16px 18px; min-width: 0; }
+.svc-top { display: flex; align-items: center; gap: 10px; }
+.svc-top .chip-icon { margin-left: auto; }
+.svc-name { font-size: 16px; font-weight: 500; }
+.svc-image { margin-top: 2px; font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 14px; font-size: 12.5px; }
+.svc-foot .push { margin-left: auto; }
+
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; min-height: 0; }
+.pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.pane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 14px 16px 10px; }
+.pane-head h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.pane-head .push { margin-left: auto; }
+.pane-head .field { flex: 0 1 180px; height: 32px; }
+.legend { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 0; border-radius: 99px; background: none; color: var(--muted); font-size: 12.5px; }
+.legend[aria-pressed="true"] { background: var(--line); color: var(--ink); }
+.legend i { width: 8px; height: 8px; border-radius: 3px; }
+.scroll { flex: 1; overflow: auto; padding: 2px 0 14px; font: 12.5px/1.7 var(--mono); }
+.code { counter-reset: ln; }
+.l { display: block; white-space: pre; counter-increment: ln; padding-right: 16px; }
+.l::before { content: counter(ln); display: inline-block; width: 2.6em; margin-right: 1.1em; text-align: right; color: var(--faint); }
+.k { color: var(--blue-text); } .s { color: var(--code-str); } .v { color: var(--violet); }
+.logline { display: grid; grid-template-columns: 5.2em 6.2em max-content; gap: 0 10px; padding: 0 16px; white-space: nowrap; }
+.logline time { color: var(--faint); }
+.a { color: var(--blue-text); } .b { color: var(--violet); } .c { color: var(--sky); }
+i.a { background: var(--blue-text); } i.b { background: var(--violet); } i.c { background: var(--sky); }
+.logline .warn { color: var(--warn); font-weight: 500; }
+.logline mark { background: var(--hl); color: inherit; border-radius: 3px; }
+
+.activity { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 16px 10px 10px; font-size: 13.5px; }
+.activity code { font: 12.5px var(--mono); }
+.activity a { margin-left: auto; }
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; height: auto; }
+  .stacks { max-height: 290px; }
+  .work { grid-template-columns: 1fr; }
+  .pane { max-height: 62vh; }
+}
+</style>
+</head>
+<body>
+
+<nav class="options" aria-label="Mockup options">
+  <span>Mockup options</span>
+  <span class="seg">
+    <button data-set="theme" value="light">Light</button>
+    <button data-set="theme" value="dark">Dark</button>
+  </span>
+</nav>
+
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <span class="logo"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg></span>
+      DockGUI
+    </div>
+    <div class="side-tools">
+      <label class="field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" placeholder="Find a stack" aria-label="Find a stack"></label>
+      <button class="icon-btn" aria-label="New stack" title="New stack"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <ul class="stacks">
+      <li><a class="stack" href="#" data-state="running"><span class="dot"></span><span class="name">authentik</span><span class="count">4</span></a></li>
+      <li><a class="stack" href="#" data-state="running"><span class="dot"></span><span class="name">home-assistant</span><span class="count">1</span></a></li>
+      <li><a class="stack" href="#" data-state="running"><span class="dot"></span><span class="name">immich</span><span class="count">5</span></a></li>
+      <li><a class="stack" href="#" data-state="running"><span class="dot"></span><span class="name">mosquitto</span><span class="count">1</span></a></li>
+      <li><a class="stack" href="#" data-state="stopped"><span class="dot"></span><span class="name">nextcloud</span><span class="pill off">Stopped</span></a></li>
+      <li><a class="stack" href="#" data-state="running" aria-current="page"><span class="dot"></span><span class="name">paperless</span><span class="pill warn">Update</span></a></li>
+      <li><a class="stack" href="#" data-state="running"><span class="dot"></span><span class="name">traefik</span><span class="count">1</span></a></li>
+      <li class="group">Not managed by DockGUI</li>
+      <li><a class="stack" href="#" data-state="running"><span class="dot"></span><span class="name">uptime-kuma</span><span class="count">1</span></a></li>
+      <li><a class="stack" href="#" data-state="running"><span class="dot"></span><span class="name">dockgui</span><span class="pill off">This tool</span></a></li>
+    </ul>
+    <div class="card user">
+      <span class="avatar">A</span>
+      <span>admin<small>Signed in with Authentik</small></span>
+    </div>
+  </aside>
+
+  <main class="detail">
+    <header class="top">
+      <div class="title">
+        <h1>paperless</h1>
+        <span class="pill ok">3 of 3 running</span>
+        <p class="path">/opt/stacks/paperless</p>
+      </div>
+      <div class="actions">
+        <button class="btn quiet">Delete</button>
+        <button class="btn">Stop</button>
+        <button class="btn">Restart</button>
+        <button class="btn">Update</button>
+        <button class="btn primary">Deploy</button>
+      </div>
+    </header>
+
+    <section class="services" aria-label="Services">
+      <article class="card svc">
+        <div class="svc-top"><span class="svc-name">webserver</span><span class="pill warn">Update available</span><button class="chip-icon" aria-label="Open a terminal in webserver" title="Terminal"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></button></div>
+        <div class="svc-image">ghcr.io/paperless-ngx/paperless-ngx:2.13</div>
+        <div class="svc-foot"><span class="pill ok">Running</span><span class="dim">6 days</span><a href="#">Port 8010</a></div>
+      </article>
+      <article class="card svc">
+        <div class="svc-top"><span class="svc-name">db</span><button class="chip-icon" aria-label="Open a terminal in db" title="Terminal"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></button></div>
+        <div class="svc-image">postgres:16</div>
+        <div class="svc-foot"><span class="pill ok">Running</span><span class="dim">6 days</span></div>
+      </article>
+      <article class="card svc">
+        <div class="svc-top"><span class="svc-name">broker</span><button class="chip-icon" aria-label="Open a terminal in broker" title="Terminal"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></button></div>
+        <div class="svc-image">redis:7</div>
+        <div class="svc-foot"><span class="pill ok">Running</span><span class="dim">6 days</span></div>
+      </article>
+    </section>
+
+    <section class="work">
+      <div class="card pane">
+        <div class="pane-head">
+          <span class="seg" role="tablist">
+            <button role="tab" aria-selected="true">compose.yaml</button>
+            <button role="tab" aria-selected="false">.env</button>
+          </span>
+          <span class="dim push">Saved</span>
+          <button class="btn small">Save</button>
+        </div>
+        <div class="scroll code">
+          <span class="l"><span class="k">services</span>:</span>
+          <span class="l">  <span class="k">broker</span>:</span>
+          <span class="l">    <span class="k">image</span>: <span class="s">redis:7</span></span>
+          <span class="l">    <span class="k">restart</span>: <span class="s">unless-stopped</span></span>
+          <span class="l">    <span class="k">volumes</span>:</span>
+          <span class="l">      - <span class="s">/srv/paperless/redis:/data</span></span>
+          <span class="l"> </span>
+          <span class="l">  <span class="k">db</span>:</span>
+          <span class="l">    <span class="k">image</span>: <span class="s">postgres:16</span></span>
+          <span class="l">    <span class="k">restart</span>: <span class="s">unless-stopped</span></span>
+          <span class="l">    <span class="k">environment</span>:</span>
+          <span class="l">      <span class="k">POSTGRES_DB</span>: <span class="s">paperless</span></span>
+          <span class="l">      <span class="k">POSTGRES_PASSWORD</span>: <span class="v">${DB_PASSWORD}</span></span>
+          <span class="l">    <span class="k">volumes</span>:</span>
+          <span class="l">      - <span class="s">/srv/paperless/db:/var/lib/postgresql/data</span></span>
+          <span class="l"> </span>
+          <span class="l">  <span class="k">webserver</span>:</span>
+          <span class="l">    <span class="k">image</span>: <span class="s">ghcr.io/paperless-ngx/paperless-ngx:2.13</span></span>
+          <span class="l">    <span class="k">restart</span>: <span class="s">unless-stopped</span></span>
+          <span class="l">    <span class="k">depends_on</span>: [<span class="s">db</span>, <span class="s">broker</span>]</span>
+          <span class="l">    <span class="k">ports</span>:</span>
+          <span class="l">      - <span class="s">"8010:8000"</span></span>
+          <span class="l">    <span class="k">environment</span>:</span>
+          <span class="l">      <span class="k">PAPERLESS_REDIS</span>: <span class="s">redis://broker:6379</span></span>
+          <span class="l">      <span class="k">PAPERLESS_DBHOST</span>: <span class="s">db</span></span>
+          <span class="l">    <span class="k">volumes</span>:</span>
+          <span class="l">      - <span class="s">/srv/paperless/data:/usr/src/paperless/data</span></span>
+          <span class="l">      - <span class="s">/srv/paperless/media:/usr/src/paperless/media</span></span>
+        </div>
+      </div>
+
+      <div class="card pane">
+        <div class="pane-head">
+          <h2>Logs</h2>
+          <span class="pill ok">Following</span>
+          <label class="field push"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" value="consum" aria-label="Search logs"></label>
+        </div>
+        <div class="pane-head" style="padding-top:0">
+          <button class="legend" aria-pressed="true"><i class="a"></i>webserver</button>
+          <button class="legend" aria-pressed="true"><i class="b"></i>db</button>
+          <button class="legend" aria-pressed="true"><i class="c"></i>broker</button>
+          <span class="seg push">
+            <button aria-pressed="true">Timestamps</button>
+            <button aria-pressed="false">Wrap</button>
+          </span>
+          <a href="#">Download</a>
+        </div>
+        <div class="scroll">
+          <div class="logline"><time>14:02:09</time><span class="a">webserver</span><span>[INFO] New file in consume folder: invoice-2026-11.pdf</span></div>
+          <div class="logline"><time>14:02:11</time><span class="a">webserver</span><span>[INFO] <mark>Consum</mark>ing invoice-2026-11.pdf</span></div>
+          <div class="logline"><time>14:02:12</time><span class="a">webserver</span><span>[INFO] Detected language: deu</span></div>
+          <div class="logline"><time>14:02:14</time><span class="a">webserver</span><span>[INFO] Document 1842 <mark>consum</mark>ption finished</span></div>
+          <div class="logline"><time>14:02:14</time><span class="c">broker</span><span>Background saving started by pid 31</span></div>
+          <div class="logline"><time>14:02:14</time><span class="c">broker</span><span>DB saved on disk</span></div>
+          <div class="logline"><time>14:03:00</time><span class="b">db</span><span>checkpoint starting: time</span></div>
+          <div class="logline"><time>14:03:02</time><span class="b">db</span><span>checkpoint complete: wrote 41 buffers</span></div>
+          <div class="logline"><time>14:05:37</time><span class="a">webserver</span><span><span class="warn">[WARN]</span> Mail account "scans": login took 4.8 s</span></div>
+          <div class="logline"><time>14:05:38</time><span class="a">webserver</span><span>[INFO] Mail account "scans": no new mail</span></div>
+          <div class="logline"><time>14:08:00</time><span class="b">db</span><span>checkpoint starting: time</span></div>
+          <div class="logline"><time>14:08:01</time><span class="b">db</span><span>checkpoint complete: wrote 6 buffers</span></div>
+          <div class="logline"><time>14:10:37</time><span class="a">webserver</span><span>[INFO] Mail account "scans": no new mail</span></div>
+          <div class="logline"><time>14:12:44</time><span class="a">webserver</span><span>[INFO] New file in consume folder: scan-0412.pdf</span></div>
+          <div class="logline"><time>14:12:46</time><span class="a">webserver</span><span>[INFO] <mark>Consum</mark>ing scan-0412.pdf</span></div>
+          <div class="logline"><time>14:12:51</time><span class="a">webserver</span><span>[INFO] Document 1843 <mark>consum</mark>ption finished</span></div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="card activity">
+      <span class="chip-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+      <strong>Activity</strong>
+      <code>docker compose up -d --remove-orphans</code>
+      <span class="pill ok">exit 0</span>
+      <span class="dim">4.2 s</span>
+      <span class="dim">admin, 2 minutes ago</span>
+      <a href="#">View all</a>
+    </footer>
+  </main>
+</div>
+
+<script>
+const root = document.documentElement;
+function set(key, value) {
+  root.dataset[key] = value;
+  document.querySelectorAll(`[data-set="${key}"]`).forEach(b => b.setAttribute("aria-pressed", b.value === value));
+}
+document.querySelectorAll("[data-set]").forEach(b => b.addEventListener("click", () => set(b.dataset.set, b.value)));
+set("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+</script>
+</body>
+</html>

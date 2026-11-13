@@ -1,0 +1,18 @@
+# Runs the built image on local Docker Desktop against the scratch stacks folder, to check the
+# image itself. Use it from the repository root:
+#
+#   docker --context desktop-linux compose -f dev/compose.image.yaml up -d --build
+#
+# The stacks folder is deliberately mounted at a different path than on the host, so the
+# relative-bind-mount warning can be seen. DockGUI lists this stack as "This tool".
+name: dockgui-image
+services:
+  dockgui:
+    build: ..
+    image: dockgui
+    ports:
+      - "127.0.0.1:5081:5080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../.dev/stacks:/opt/stacks
+      - ../.dev/image-data:/data

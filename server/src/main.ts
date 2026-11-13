@@ -1,0 +1,57 @@
+// Entry point: `serve` (default) or `hash-password`.
+import { hashPassword } from './auth.ts'
+import { loadConfig } from './config.ts'
+import { createEngine } from './engine/index.ts'
+import { createApp } from './http.ts'
+
+/** Read a line from the terminal without showing it, or all of stdin when piped. */
+async function readPassword(): Promise<string> {
+  const { stdin, stderr } = process
+  if (!stdin.isTTY) {
+    let all = ''
+    for await (const chunk of stdin.setEncoding('utf8')) all += chunk
+    return all.replace(/\r?\n$/, '')
+  }
+  stderr.write('Password: ')
+  stdin.setRawMode(true)
+  let typed = ''
+  for await (const chunk of stdin.setEncoding('utf8')) {
+    for (const ch of chunk as string) {
+      if (ch === '\r' || ch === '\n') {
+        stdin.setRawMode(false)
+        stdin.pause()
+        stderr.write('\n')
+        return typed
+      }
+      if (ch === '\u0003') process.exit(130) // Ctrl-C
+      typed = ch === '\u007f' ? typed.slice(0, -1) : typed + ch
+    }
+  }
+  return typed
+}
+
+const command = process.argv[2] ?? 'serve'
+
+if (command === 'hash-password') {
+  const password = await readPassword()
+  if (password.length < 8) {
+    console.error('Choose a password of at least 8 characters.')
+    process.exit(1)
+  }
+  console.log(await hashPassword(password))
+} else if (command === 'serve') {
+  const config = loadConfig()
+  const engine = await createEngine({ stacksDir: config.stacksDir })
+  const server = await createApp(config, engine)
+  server.listen(config.port, () => console.log(`DockGUI is listening on port ${config.port}. Stacks: ${config.stacksDir}`))
+  for (const signal of ['SIGINT', 'SIGTERM'] as const)
+    process.on(signal, () => {
+      engine.close()
+      server.close()
+      server.closeAllConnections()
+      process.exit(0)
+    })
+} else {
+  console.error(`Unknown command "${command}". Use "serve" or "hash-password".`)
+  process.exit(2)
+}

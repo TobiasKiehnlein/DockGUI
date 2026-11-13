@@ -1,0 +1,14 @@
+{
+  "name": "dockgui",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.14.2",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "docker --context desktop-linux compose -f dev/compose.yaml up -d --wait && pnpm -r --parallel dev",
+    "build": "pnpm --filter dockgui-web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "hash-password": "node server/src/main.ts hash-password"
+  }
+}

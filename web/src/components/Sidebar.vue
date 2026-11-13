@@ -1,0 +1,92 @@
+<script setup lang="ts">
+import { LogOut } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import { api, HOST, messageOf, type Stack } from '@/api.ts'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { auth, go, loadAuth, reconnecting, selectedName, stackPath, stacks } from '@/state.ts'
+
+const filter = ref('')
+const matching = (managed: boolean) =>
+  (stacks.value ?? []).filter((s) => s.managed === managed && s.name.includes(filter.value.trim().toLowerCase()))
+const managed = computed(() => matching(true))
+const external = computed(() => matching(false))
+
+const user = computed(() => auth.value!.user!)
+async function signOut() {
+  await api.auth.logout.mutate()
+  await loadAuth()
+}
+
+// ---- new stack ----
+const creating = ref(false)
+const name = ref('')
+const error = ref('')
+const NAME = '[a-z0-9][a-z0-9_\\-]*'
+async function create() {
+  error.value = ''
+  try {
+    await api.stacks.create.mutate({ host: HOST, name: name.value })
+    creating.value = false
+    go(stackPath(name.value))
+    name.value = ''
+  } catch (e) {
+    error.value = messageOf(e)
+  }
+}
+
+const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial' ? 'running' : 'stopped')
+</script>
+
+<template>
+  <aside class="side">
+    <a class="brand" href="/" @click.prevent="go('/')">
+      <span class="logo"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg></span>
+      DockGUI
+    </a>
+    <div class="side-tools">
+      <label class="field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg><input v-model="filter" type="search" placeholder="Find a stack" aria-label="Find a stack" /></label>
+      <button class="icon-btn" aria-label="New stack" title="New stack" @click="creating = true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg></button>
+    </div>
+
+    <ul class="stacks">
+      <template v-for="(group, g) in [managed, external]" :key="g">
+        <li v-if="g === 1 && group.length" class="group">Not managed by DockGUI</li>
+        <li v-for="s in group" :key="s.name">
+          <a class="stack" :href="stackPath(s.name)" :data-state="dotState(s)" :aria-current="s.name === selectedName ? 'page' : undefined" @click.prevent="go(stackPath(s.name))">
+            <span class="dot"></span><span class="name">{{ s.name }}</span>
+            <span v-if="s.self" class="pill off">This tool</span>
+            <span v-else-if="s.status === 'running'" class="count">{{ s.services.length }}</span>
+            <span v-else-if="s.status === 'partial'" class="count">{{ s.running }}/{{ s.services.length }}</span>
+            <span v-else class="pill off">{{ s.status === 'stopped' ? 'Stopped' : 'Not deployed' }}</span>
+          </a>
+        </li>
+      </template>
+      <li v-if="stacks && !managed.length && !external.length" class="group">{{ filter ? 'No stack matches.' : 'No stacks yet. Create one with +.' }}</li>
+    </ul>
+
+    <div v-if="reconnecting" class="pill warn self-start">Reconnecting…</div>
+    <div class="card user">
+      <span class="avatar">{{ user.name.slice(0, 1).toUpperCase() }}</span>
+      <span class="min-w-0 flex-1 truncate">{{ user.name }}<small>{{ user.via === 'oidc' ? 'Single sign-on' : 'Local admin' }}</small></span>
+      <button class="chip-icon" aria-label="Sign out" title="Sign out" @click="signOut"><LogOut /></button>
+    </div>
+
+    <Dialog v-model:open="creating">
+      <DialogContent class="sm:max-w-[420px]">
+        <form class="grid gap-4" @submit.prevent="create">
+          <DialogHeader>
+            <DialogTitle class="text-lg font-medium">New stack</DialogTitle>
+            <DialogDescription class="dim">Creates a folder with a starter compose file. The name is also the Compose project name and cannot be changed later.</DialogDescription>
+          </DialogHeader>
+          <input v-model="name" class="textbox font-mono" placeholder="my-stack" aria-label="Stack name" required autofocus :pattern="NAME" maxlength="63" title="Lowercase letters, digits, - and _, starting with a letter or digit" autocapitalize="off" spellcheck="false" />
+          <p v-if="error" class="m-0 text-[13px] text-err" role="alert">{{ error }}</p>
+          <DialogFooter>
+            <Button type="button" variant="outline" @click="creating = false">Cancel</Button>
+            <Button type="submit">Create</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  </aside>
+</template>

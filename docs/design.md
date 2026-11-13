@@ -1,0 +1,263 @@
+# DockGUI design
+
+Agreed on 2026-11-13. The code is built from this document; when a decision changes, change it here first.
+
+## Purpose
+
+DockGUI is a web UI for Docker Compose stacks, modelled on Dockge. It is for one admin at home first and a company team later.
+
+It keeps Dockge's layout and its files-on-disk model, and fixes what Dockge lacks:
+
+- OIDC login
+- a log viewer that is built for reading logs
+- Docker Swarm support
+- update checks with notifications and a Home Assistant integration
+
+## Principles
+
+1. **Files on disk are the only source of truth.** A stack is a folder with a compose file and an optional `.env`. There is no database of stacks. Edits made outside the UI (an editor, git) are picked up.
+2. **Tool off, nothing lost.** DockGUI only runs commands a person could type, with no hidden preprocessing of compose files. Shutting it down leaves every stack manageable with the plain `docker` CLI.
+3. **Show the work.** Every state-changing action is a `docker` CLI command, and every such command is visible in the UI.
+4. **Configured like everything else.** All settings are environment variables in DockGUI's own compose file. There is no settings screen.
+
+## Architecture
+
+| Part | Choice |
+|---|---|
+| Language | TypeScript throughout, Node 24 |
+| Repo | pnpm workspace with two packages: `server` and `web` |
+| Frontend | Vue 3, Vite, Tailwind, shadcn-vue, CodeMirror (YAML), xterm.js (exec terminal only) |
+| API | tRPC; zod schemas are the single definition of every input and event |
+| Streaming | Typed tRPC streams for logs, status and command output; a raw WebSocket only for the exec terminal |
+| Docker reads | Docker Engine API over the socket (status, events, logs, exec) |
+| Docker writes | The `docker` CLI (`docker compose …`, `docker stack …`, `docker service …`) |
+| Packaging | One container image: server, built UI, Docker CLI with the compose plugin |
+| Network | Plain HTTP; TLS is the reverse proxy's job |
+
+`web` imports only the *type* of the server's tRPC router. Nothing is declared twice and there is no code generation.
+
+The server is a dedicated process that manages the host it runs on. It must stay runnable as an agent later: a main instance would call an agent's router with the same typed client. To keep that possible without building it now:
+
+- every route carries a host ID (only `local` exists today);
+- all Docker and file access sits behind one module (`server/src/engine`), which knows nothing about HTTP.
+
+At startup the server asks the CLI which daemon it talks to (`docker context inspect`) and reads from that same socket. If the answer is not a local Unix socket, it refuses to start. Reads and writes can therefore never hit different daemons, and a shell whose Docker context points at a remote host cannot make DockGUI manage it.
+
+The server has no build step: Node 24 runs the TypeScript sources directly.
+
+## Stacks on disk
+
+```
+<stacks>/
+  <name>/
+    compose.yaml      # also accepted: compose.yml, docker-compose.yml, docker-compose.yaml
+    .env              # optional
+    .dockgui.yaml     # optional marker, only written for swarm mode
+```
+
+- The layout is Dockge's, so both tools can point at the same folder.
+- Stack names allow lowercase letters, digits, `-` and `_`, and start with a letter or digit. That is Compose's own rule for project names, so the folder name is the project name. There is no rename in the UI.
+- A compose file that sets its own `name:` still belongs to its folder: a running project is matched to a folder by name or by the folder it was started from.
+- Changes on disk are found by polling the folders every 2 seconds while a browser is open.
+- The first versions edit only the compose file and `.env`.
+- DockGUI starts even when the stacks folder is mounted at a different path inside its container than on the host. It reads its own container's mounts to detect that, and then warns on any stack that uses a relative bind mount.
+
+### External stacks
+
+Stacks that run in Docker but have no folder in the stacks directory appear as read-only "external" entries: status, logs, and start, stop and restart, but no editing. DockGUI lists itself this way too.
+
+- A stack here means a Compose project. A container started with plain `docker run` is not listed, and neither is DockGUI itself if it was started that way.
+- Every action is disabled on DockGUI's own stack, also when its compose file lives in the stacks folder: a deploy from inside the container it replaces would kill the command half way.
+- External stacks are addressed by name: `docker compose -p <name> start`, run in `/`.
+
+## Deploy modes
+
+A stack is deployed either as a **compose** project or as a **swarm** stack.
+
+- On a host that is not a swarm manager (including swarm workers), every stack is compose.
+- On a swarm manager, each stack has a compose/swarm toggle. It can only be changed while the stack is down. New stacks default to swarm.
+
+### Resolving a stack's mode
+
+1. The marker file `.dockgui.yaml`. No marker means compose.
+2. What Docker already runs under that name: a swarm stack or a compose project.
+3. Keys only one side understands:
+   - swarm: `deploy.placement`, `deploy.mode: global`, overlay networks, external secrets or configs;
+   - compose: `build`, `container_name`, `depends_on`, `restart`, `network_mode`, `devices`.
+4. Otherwise compose.
+
+`deploy.replicas` is not a signal, because plain Compose honours it.
+
+A mode found by steps 2 to 4 is shown as a guess. The marker is written only when the user deploys or confirms. The key lists in step 3 also drive a warning when the user toggles to a mode the file does not fit; the warning names the offending keys.
+
+### Action mapping
+
+| Button | Compose | Swarm |
+|---|---|---|
+| Deploy | `docker compose up -d --remove-orphans` | export `.env`, then `docker stack deploy -c compose.yaml --with-registry-auth --prune <name>` |
+| Stop | `docker compose stop` | `docker stack rm <name>` (files stay) |
+| Restart | `docker compose restart` | `docker service update --force` per service |
+| Update | pull, then up | redeploy with a fresh image lookup |
+| Delete | `docker compose down`, then `rm -r <folder>` | stack rm, then remove the folder |
+
+- Swarm adds a replica count per service.
+- Delete asks the user to type the stack name. Volumes are never removed. If nothing is deployed, `down` is skipped, so a stack with a broken compose file can still be deleted. Removing the folder runs as a visible command like everything else.
+- `docker stack deploy` does not read `.env` by itself. DockGUI exports the values into the command's environment; by hand the user would do the same.
+- One command runs at a time per stack. Later ones wait, and every open browser sees the same live output.
+
+## Features
+
+### Stack list
+
+All stacks with live status, driven by Docker events. Published ports are clickable links.
+
+### Editor
+
+- YAML editor for the compose file and an editor for `.env`.
+- Two buttons: **Save**, and **Deploy** (save, validate, deploy).
+- Validation uses Docker's own config check (`docker compose config --quiet`) and shows errors inline. It blocks Deploy but never Save. It runs after each Save and before each Deploy, on the saved file, not while typing.
+- If the file changes on disk while there are unsaved edits, a banner offers "reload" or "keep mine".
+
+### Log viewer
+
+Rendered as normal page lines, not a terminal emulator, with ANSI colours kept.
+
+- per-service filter, search as you type, timestamps toggle, follow/pause, wrap toggle, download
+- search highlights its hits and steps through them (Enter, Shift+Enter); it does not hide the other lines
+- download saves the loaded lines
+- opens with the last 1,000 lines and loads older ones on scroll-up
+- keeps at most about 50,000 lines in the browser
+- search and filter cover the loaded lines only
+
+### Exec terminal
+
+An interactive shell into a container of a stack. In swarm mode it works only for containers on the node DockGUI runs on; for others the button is greyed out with an explanation until agents exist.
+
+### Activity drawer
+
+One global drawer listing every CLI command DockGUI runs: working folder, full arguments, exit code, duration, live output, and who triggered it. It is filterable by stack. It shows `.env` variable names but never values, and keeps the last couple of hundred entries in memory. Read-only calls to the Docker socket are not listed.
+
+## Login
+
+- **OIDC:** authorization-code flow with PKCE against any provider through its discovery URL. Tested first against Authentik. Access can be limited to one group, read from a configurable claim (default `groups`).
+- **Local admin:** one break-glass account, needed because the identity provider may itself run in a stack DockGUI manages. Its password hash is set by env var, or at first login and stored in the data folder; an env hash wins. The hash comes from a built-in `hash-password` command and contains no `$`, so it survives compose files.
+- Everyone who gets in is a full admin. There are no roles.
+- The login page shows the OIDC button first and the local admin as a small secondary link. An env var hides local login entirely.
+- Sessions last 30 days from last use. Logout ends only DockGUI's own session.
+- A session is a signed cookie; the server keeps no list of sessions. Logout therefore clears the browser's cookie but cannot revoke a copy of it.
+- Local login is rate-limited: five failed attempts a minute, counted for everyone together, because addresses cannot be trusted behind a proxy.
+- A password set at first login has at least 8 characters.
+- OIDC asks for the scopes `openid profile email`. The group claim is read from the ID token, or from the userinfo response if the token does not carry it.
+
+## Configuration
+
+Every setting is an env var with the prefix `DOCKGUI_`; exact names are fixed in the code. The settings are:
+
+- stacks folder and data folder
+- port (default 5080)
+- public URL (needed for OIDC redirects)
+- OIDC issuer, client ID, client secret, required group, group claim name
+- hide local login
+- admin password hash
+- update-check interval
+- MQTT broker and credentials, and whether Home Assistant may install updates
+
+The data folder holds only what must survive restarts: the admin hash if set at first login, the session secret, and the update-check cache.
+
+The UI is English only.
+
+## Update checks
+
+- Compares the digest of each locally pulled image with the registry's digest for the same tag, reusing the host's Docker registry logins.
+- Runs every 6 hours (configurable), plus a "check now" button.
+- Skips images pinned by digest and images built locally. A service opts out with the label `dockgui.update-check=false`.
+- A badge appears on the stack and the service; its button pulls and redeploys.
+- DockGUI never installs an update by itself.
+
+### Home Assistant
+
+- MQTT auto-discovery, with no YAML needed on the Home Assistant side.
+- One device per stack, one `update` entity per service. Topics live under `dockgui/`.
+- The "Install" button in Home Assistant triggers pull-and-redeploy only when enabled by env var. It is off by default, because anyone who can publish to the broker could otherwise trigger deploys.
+
+## Milestones
+
+1. **Compose core:** stack list, editor, actions, log viewer, exec terminal, external stacks, activity drawer, OIDC and local login, and the visual identity.
+2. **Swarm:** detection, per-stack mode with marker and guessing, the swarm action mapping, replica counts.
+3. **Updates:** digest checks, badges, MQTT and Home Assistant.
+
+The work list and everything wanted later are in [ROADMAP.md](../ROADMAP.md).
+
+## Look
+
+The layout is Dockge's: stack list on the left; editor, logs and actions on the right. It follows the system's light or dark setting. Status, restart and logs must be usable on a phone; the editor is desktop-first.
+
+The approved visual reference is [mockups/index.html](mockups/index.html) (2026-11-13). Build the UI to match it:
+
+- **Surface:** translucent white cards with large rounded corners on a pale blue gradient. The dark theme uses the same cards on a near-black navy gradient with a faint blue glow.
+- **Colour:** the primary is Docker's "Moby Blue", `#1D63ED`. Light-theme text is Docker's "Dark Blue", `#00084D`. The older whale blue `#2496ED` is not used.
+- **Type:** DM Sans for the interface; DM Mono for code, paths and logs.
+- **Stack list:** the selected stack is a solid blue pill; small badges show the service count, "Stopped" or "Update".
+- **Services:** one card per service, not a table.
+- **Status:** pastel pills (green for running, amber for update available, grey for stopped).
+
+Themed or metaphor-driven identities were tried and rejected; do not reintroduce them.
+
+What the mockup does not show follows the same language: dialogs and the activity drawer are the mockup's card made denser over a dimmed page, and the exec terminal is dark in both themes. On a phone the logs come before the editor.
+
+## Development and tests
+
+- Development and tests run only against local Docker Desktop, never against remote hosts. Swarm is tested by turning Docker Desktop into a one-node swarm.
+- Vitest. Unit tests cover the pure logic: mode guessing, `.env` parsing, command building, update comparison.
+- A small set of integration tests deploys a tiny real stack.
+- No browser end-to-end tests.
+- The dev server and the tests set `DOCKER_CONTEXT=desktop-linux` themselves, and the tests fail before touching anything if that context is not Docker Desktop.
+- Stacks for development and tests live in `.dev/` inside the repository (ignored by git), never in `/opt/stacks`.
+- OIDC is developed and tested against a mock provider in a container (`dev/compose.yaml`). Its login page takes any username; `alice` is in the `admins` group. Authentik itself has not been tested yet.
+- The workspace stays on TypeScript 6 until `vue-tsc` runs on TypeScript 7.
+
+## To verify while building
+
+These were assumed during design. They were checked on 2026-11-13 against the current documentation and the Docker CLI 29.4.0.
+
+### tRPC typed streaming
+
+Confirmed for tRPC 11.28 ([subscriptions](https://trpc.io/docs/server/subscriptions), [httpSubscriptionLink](https://trpc.io/docs/client/links/httpSubscriptionLink)).
+
+- A subscription is an async generator on the server. Observable subscriptions are deprecated and go away in v12.
+- The client receives it over server-sent events with `splitLink` routing subscriptions to `httpSubscriptionLink` and everything else to `httpBatchLink`.
+- `opts.signal` aborts when the browser disconnects; cleanup goes in `try … finally`.
+- Same-origin cookies are sent with the event stream, so the session cookie works unchanged.
+- Keep-alive is `initTRPC.create({ sse: { ping: { enabled, intervalMs } } })`, off by default.
+- The docs do not mark this as experimental. They do not mention the standalone Node adapter in connection with streams; DockGUI uses that adapter and its integration test covers a stream over it.
+- Not in the docs but relevant: browsers allow six HTTP/1.1 connections per origin, and each open stream holds one. DockGUI keeps to three streams per tab (stacks, activity, logs). A reverse proxy that speaks HTTP/2 removes the limit.
+
+### `docker stack deploy` without a `version:` key
+
+Accepted by CLI 29.4.0, but the documentation does not say so.
+
+- Tested: `docker stack config -c compose.yaml` on a file with no `version:` key exits 0 and renders it as `version: "3.13"`. `stack config` and `stack deploy` load the file with the same code.
+- Not tested: a real `docker stack deploy`, because that needs a swarm. Do it first thing in milestone 2.
+- The documentation is no help: the [reference](https://docs.docker.com/reference/cli/docker/stack/deploy/) says "supports Compose file version 3.0 and above", and the [swarm guide](https://docs.docker.com/engine/swarm/stack-deploy/) says the Compose Specification format "isn't compatible". No release note from 25 to 29 mentions the key.
+- The image pins the CLI to major version 29 for this reason.
+
+### Validating for swarm without deploying
+
+`docker stack config -c compose.yaml` ([reference](https://docs.docker.com/reference/cli/docker/stack/config/)).
+
+- It runs entirely in the CLI: it worked with no reachable daemon, so it needs neither a swarm manager nor a connection.
+- `-c -` reads the file from stdin. `--skip-interpolation` leaves variables unresolved.
+- It checks the schema only. It accepted `container_name`, `depends_on` and `restart` without a word, and turned an unset variable into an empty value. The warning about keys that do not fit swarm therefore has to come from DockGUI's own key lists (see "Resolving a stack's mode").
+- Like `stack deploy`, it does not read `.env`; the values have to be in the command's environment.
+
+### Home Assistant MQTT discovery for `update` entities
+
+From the [MQTT update](https://www.home-assistant.io/integrations/update.mqtt/) and [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/) pages.
+
+- One discovery message per stack on `homeassistant/device/<id>/config`, with `dev` (needs `ids`), `o` (origin, required) and `cmps`. Each component needs `p: "update"` and a `unique_id`.
+- State is JSON on the entity's `state_topic`: `installed_version` (required), and optionally `latest_version`, `title`, `release_summary`, `release_url`, `entity_picture`, `in_progress`, `update_percentage`.
+- Install: Home Assistant publishes `payload_install` to `command_topic`. `payload_install` has no default, so set it.
+- To remove a device, publish an empty retained payload to its discovery topic.
+- Home Assistant announces itself with `online` on `homeassistant/status`; resend discovery when that arrives rather than relying only on retained messages.
+- Availability: `availability_topic` with `online` and `offline`.
+- Not stated in the docs: what makes the Install button appear. Home Assistant's source enables it when `command_topic` is set, so leave that key out when installs are disabled. Confirm against a real Home Assistant in milestone 3.

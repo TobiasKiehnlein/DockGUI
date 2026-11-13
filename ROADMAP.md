@@ -1,0 +1,56 @@
+# DockGUI roadmap
+
+The design behind this list is in [docs/design.md](docs/design.md).
+
+## Milestone 1: Compose core
+
+- [x] Visual identity: approved, see [docs/mockups/index.html](docs/mockups/index.html)
+- [x] Workspace: `server` and `web` packages, tRPC wiring, one container image
+- [x] Stack discovery from the stacks folder, with live status from Docker events
+- [x] External stacks as read-only entries
+- [x] Editor for the compose file and `.env`: Save, Deploy, validation, changed-on-disk banner
+- [x] Actions: deploy, stop, restart, update, delete
+- [x] Command runner: one at a time per stack, shared live output
+- [x] Activity drawer
+- [x] Log viewer
+- [x] Exec terminal
+- [x] Local admin login with `hash-password` and rate limiting
+- [x] OIDC login with optional required group
+- [x] Relative-bind-mount warning when the stacks folder path differs
+
+## Milestone 2: Swarm
+
+- [ ] Detect whether the host is a swarm manager
+- [ ] Per-stack compose/swarm toggle and the `.dockgui.yaml` marker
+- [ ] Mode guessing, with the guess labelled
+- [ ] Warning when toggling to a mode the file does not fit
+- [ ] Swarm action mapping, with `.env` exported for deploys
+- [ ] Replica count per service
+- [ ] Services → tasks → node view
+- [ ] Exec only for containers on the local node
+
+## Milestone 3: Updates
+
+- [ ] Digest comparison on a schedule, plus "check now"
+- [ ] Skip rules and the `dockgui.update-check=false` label
+- [ ] Badges with a pull-and-redeploy button
+- [ ] MQTT with Home Assistant auto-discovery: one device per stack, one `update` entity per service
+- [ ] Optional "Install" from Home Assistant, off by default
+
+## Wanted later
+
+Not scheduled. Each is separable from the milestones above.
+
+- Agents, to manage several hosts from one instance
+- Generic webhook notifications
+- File browser for other files in a stack folder
+- CPU and memory stats
+- Pages for images, volumes and networks
+- Prune and cleanup buttons
+- Home Assistant stack status sensors and restart buttons
+- Whole-history log search
+- Roles and a persistent audit log
+- Stack rename
+- `docker run` → compose converter
+- Form-based service editor
+- Hosting, licence and CI
