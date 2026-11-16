@@ -3,17 +3,29 @@ name: Image
 on:
   push:
     branches: [main]
-    tags: ["v*"]
 
 permissions:
-  contents: read
+  contents: write # creates the release and its tag
   packages: write
+
+# One build at a time, so two pushes in a row are never given the same version.
+concurrency: image
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The whole history with its tags: the release notes list the commits since the last release.
+          fetch-depth: 0
+          fetch-tags: true
+
+      # major.minor comes from the VERSION file; the patch number goes up by one with every build.
+      - id: version
+        run: |
+          version=$(bash .github/next-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v4
 
@@ -28,8 +40,8 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=raw,value=latest
             type=sha
 
       # linux/amd64 only. Add `platforms:` here when an arm64 host needs the image.
@@ -37,7 +49,20 @@ jobs:
         with:
           context: .
           push: true
+          build-args: VERSION=${{ steps.version.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Last, so a build that fails does not use up a version number. Creating the release also creates the tag.
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+          notes="Image: \`ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION\`
+
+          $(git log --no-merges --format='- %s' ${previous:+"$previous.."}HEAD)"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes "$notes" --generate-notes

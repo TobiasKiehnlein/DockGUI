@@ -16,6 +16,7 @@ const env = z.object({
   DOCKGUI_OIDC_GROUP_CLAIM: z.string().default('groups'),
   DOCKGUI_HIDE_LOCAL_LOGIN: flag,
   DOCKGUI_ADMIN_PASSWORD_HASH: z.string().optional(),
+  DOCKGUI_VERSION: z.string().default('dev'), // not a setting: the image build writes it (see the Dockerfile)
 })
 
 export type Config = ReturnType<typeof loadConfig>
@@ -47,5 +48,6 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     oidc,
     hideLocalLogin: e.DOCKGUI_HIDE_LOCAL_LOGIN,
     adminPasswordHash: e.DOCKGUI_ADMIN_PASSWORD_HASH ?? null,
+    version: e.DOCKGUI_VERSION,
   }
 }

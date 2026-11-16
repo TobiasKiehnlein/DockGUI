@@ -224,6 +224,14 @@ Themed or metaphor-driven identities were tried and rejected; do not reintroduce
 
 What the mockup does not show follows the same language: dialogs and the activity drawer are the mockup's card made denser over a dimmed page, and the exec terminal is dark in both themes. On a phone the logs come before the editor.
 
+## Versions and releases
+
+- The `VERSION` file at the repository root holds `major.minor`. A person changes it; nothing writes to it.
+- The patch number comes from the release tags: `.github/next-version.sh` asks the remote for the tags `v<major>.<minor>.*` and goes one above the highest, or starts at 0. So it goes up by one with every build, and starts over when `VERSION` changes.
+- Every push to `main` is a build, and every build is a release. The pipeline builds the image with the version as a build argument, pushes it as `<version>`, `latest` and `sha-<commit>`, and then creates the GitHub release `v<version>`, which also creates the tag. The release comes last, so a build that fails does not use up a number.
+- Builds run one at a time, so two pushes in a row are never given the same version. If a third push arrives while one build runs and one waits, GitHub drops the waiting one; its commits are part of the next release.
+- The image carries its version in `DOCKGUI_VERSION`. The UI shows it next to the name in the sidebar, to signed-in users only. Without it (a build by hand, `pnpm dev`) the version is `dev`.
+
 ## Development and tests
 
 - Development and tests run only against local Docker Desktop, never against remote hosts. Swarm is tested by turning Docker Desktop into a one-node swarm.

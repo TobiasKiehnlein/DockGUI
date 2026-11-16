@@ -303,6 +303,11 @@
     font-weight: 600;
     color: var(--ink);
   }
+  .brand .version {
+    margin-left: auto;
+    font: 500 11.5px var(--mono);
+    color: var(--muted);
+  }
   .brand .logo {
     width: 32px;
     height: 32px;

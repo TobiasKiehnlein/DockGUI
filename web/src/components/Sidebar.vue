@@ -44,6 +44,7 @@ const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial'
     <a class="brand" href="/" @click.prevent="go('/')">
       <span class="logo"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z" /><path d="m3 12 9 5 9-5" /><path d="m3 16 9 5 9-5" /></svg></span>
       DockGUI
+      <span v-if="auth?.version" class="version" title="The version of DockGUI that is running">{{ /^\d/.test(auth.version) ? `v${auth.version}` : auth.version }}</span>
     </a>
     <div class="side-tools">
       <label class="field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg><input v-model="filter" type="search" placeholder="Find a stack" aria-label="Find a stack" /></label>

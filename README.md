@@ -46,6 +46,17 @@ Create a password hash (it contains no `$`, so it is safe in a compose file):
 docker compose run --rm dockgui hash-password
 ```
 
+## Versions and releases
+
+The [VERSION](VERSION) file holds the major and minor version, for example `0.1`. The patch number is not written down anywhere: every push to `main` is built by GitHub Actions and gets the next one, so the builds are `0.1.0`, `0.1.1`, `0.1.2` and so on. To start a new line, change the file to `0.2`; the patch number starts at 0 again.
+
+Every build publishes:
+
+- the image as `ghcr.io/tobiaskiehnlein/dockgui:<version>`, and again as `latest` and `sha-<commit>`
+- a GitHub release `v<version>` that lists the commits since the release before it
+
+The version that is running is shown next to the name at the top of the sidebar. An image built by hand, and `pnpm dev`, say `dev`. To stay on one version, put it in the compose file in place of `latest`.
+
 ## Development
 
 Needs Node 24, pnpm and Docker Desktop. Development and tests only ever talk to the `desktop-linux` Docker context.

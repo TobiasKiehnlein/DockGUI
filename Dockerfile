@@ -18,6 +18,9 @@ COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins/docker-compose /
 COPY --from=build /out /app/server
 COPY --from=build /src/web/dist /app/web/dist
 ENV NODE_ENV=production
+# The pipeline passes the version it gives this build; a build by hand is "dev". Shown in the UI.
+ARG VERSION=dev
+ENV DOCKGUI_VERSION=$VERSION
 EXPOSE 5080
 # Node runs the TypeScript sources directly; there is no server build step.
 ENTRYPOINT ["node", "/app/server/src/main.ts"]

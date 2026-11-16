@@ -305,6 +305,7 @@ describe('over HTTP', () => {
       DOCKGUI_OIDC_CLIENT_ID: 'dockgui',
       DOCKGUI_OIDC_CLIENT_SECRET: 'test-secret',
       DOCKGUI_OIDC_GROUP: 'admins',
+      DOCKGUI_VERSION: '1.2.3',
     })
     server = await createApp(config, engine)
     await new Promise<void>((resolve) => server.listen(port, resolve))
@@ -315,7 +316,7 @@ describe('over HTTP', () => {
   })
 
   it('lets nobody in without a session', async () => {
-    expect(await client('').auth.state.query()).toEqual({ user: null, oidc: true, local: 'setup' })
+    expect(await client('').auth.state.query()).toEqual({ user: null, oidc: true, local: 'setup', version: null }) // the version is not for strangers
     await expect(client('').stacks.list.query({ host: 'local' })).rejects.toSatisfy((e) => code(e) === 'UNAUTHORIZED')
     await expect(client('dockgui_session=forged.token').stacks.list.query({ host: 'local' })).rejects.toSatisfy((e) => code(e) === 'UNAUTHORIZED')
   })
@@ -333,7 +334,7 @@ describe('over HTTP', () => {
     const stored = await fs.readFile(path.join(dataDir, 'admin-password-hash'), 'utf8')
     expect(stored).not.toContain('$')
     expect(stored).not.toContain(PASSWORD)
-    expect(await client().auth.state.query()).toEqual({ user: { name: 'admin', via: 'local' }, oidc: true, local: 'login' })
+    expect(await client().auth.state.query()).toEqual({ user: { name: 'admin', via: 'local' }, oidc: true, local: 'login', version: '1.2.3' })
     expect((await login('not the password')).status).toBe(401)
     expect((await login(PASSWORD)).status).toBe(200)
   })

@@ -50,6 +50,7 @@ export const appRouter = t.router({
       user: ctx.user,
       oidc: !!ctx.app.config.oidc,
       local: ctx.app.config.hideLocalLogin ? ('hidden' as const) : (await ctx.app.admin.needsSetup()) ? ('setup' as const) : ('login' as const),
+      version: ctx.user ? ctx.app.config.version : null, // which build this is; not told to strangers
     })),
 
     /** Local admin. If no password exists yet, this first login sets it. */
