@@ -3,7 +3,7 @@
 import http from 'node:http'
 import type { Duplex } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
-import type { Container, Mount, SwarmNode, SwarmService, SwarmTask } from './model.ts'
+import type { Container, LocalImage, Mount, SwarmNode, SwarmService, SwarmTask } from './model.ts'
 
 export type RawLine = { ts: string; text: string; err: boolean }
 export type DockerClient = ReturnType<typeof createDocker>
@@ -110,8 +110,22 @@ export function createDocker(socketPath: string, timeoutMs = 10_000) {
     containers: () => json<Container[]>('GET', '/containers/json?all=true'),
     inspect,
 
-    /** The local node's ID in the swarm, or '' if it is not in one. */
-    nodeId: async () => (await json<{ Swarm?: { NodeID?: string } }>('GET', '/info')).Swarm?.NodeID ?? '',
+    /** About the daemon: its host's name, its place in a swarm, and the registries it talks to without TLS. */
+    async info() {
+      const info = await json<{ Name?: string; Swarm?: { NodeID?: string }; RegistryConfig?: { IndexConfigs?: Record<string, { Secure?: boolean }> } }>('GET', '/info')
+      const insecure = Object.entries(info.RegistryConfig?.IndexConfigs ?? {}).filter(([, c]) => c.Secure === false).map(([host]) => host)
+      return { name: info.Name ?? '', nodeId: info.Swarm?.NodeID ?? '', insecureRegistries: insecure }
+    },
+    /** What the daemon knows an image by. Null if it no longer has it. */
+    async image(id: string): Promise<LocalImage | null> {
+      try {
+        const image = await json<{ RepoDigests?: string[] | null; Config?: { Labels?: Record<string, string> | null } }>('GET', `/images/${encodeURIComponent(id)}/json`)
+        return { repoDigests: image.RepoDigests ?? [], labels: image.Config?.Labels ?? {} }
+      } catch (e) {
+        if ((e as { status?: number }).status === 404) return null
+        throw e
+      }
+    },
     // These three answer only on a swarm manager; anywhere else Docker replies 503.
     services: () => json<SwarmService[]>('GET', '/services'),
     tasks: () => json<SwarmTask[]>('GET', '/tasks'),

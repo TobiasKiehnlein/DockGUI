@@ -318,6 +318,63 @@ describe('swarm mode on a one-node swarm', () => {
   }, 120_000)
 })
 
+describe('update checks for a swarm stack', () => {
+  const REGISTRY = 'localhost:5980'
+  const repo = `dgs-${id}/app`
+  const image = `${REGISTRY}/${repo}:stable`
+  const stackName = `dgsu-${id}`
+  const ACCEPT = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+  /** Put a new revision under the tag in the registry, without touching this host's copy of it. */
+  async function publish(revision: number) {
+    const context = path.join(root, 'context')
+    await fs.mkdir(context, { recursive: true })
+    await fs.writeFile(path.join(context, 'Dockerfile'), `FROM busybox:stable\nLABEL revision=${revision}\n`)
+    const staging = `${REGISTRY}/${repo}:build-${revision}`
+    await docker('build', '-q', '-t', staging, context)
+    await docker('push', '-q', staging)
+    await docker('image', 'rm', staging)
+    const built = await fetch(`http://${REGISTRY}/v2/${repo}/manifests/build-${revision}`, { headers: { Accept: ACCEPT } })
+    const moved = await fetch(`http://${REGISTRY}/v2/${repo}/manifests/stable`, { method: 'PUT', headers: { 'Content-Type': built.headers.get('content-type')! }, body: await built.arrayBuffer() })
+    return moved.headers.get('docker-content-digest')!
+  }
+  const update = async () => (await stack(stackName))?.services[0]?.update
+
+  afterAll(async () => {
+    await docker('stack', 'rm', '--detach=false', stackName).catch(() => {})
+    const mine = (await docker('image', 'ls', '--format', '{{.Repository}}@{{.ID}}')).split('\n').filter((line) => line.startsWith(`${REGISTRY}/${repo}@`))
+    for (const line of mine) await docker('image', 'rm', '-f', line.split('@')[1]!).catch(() => {})
+  }, 60_000)
+
+  it('compares the digest swarm pinned the service to, and Update rolls the new one out', async () => {
+    const v1 = await publish(1)
+    await engine.create(stackName)
+    let before = lastId()
+    const file = `services:\n  app:\n    image: ${image}\n    command: sleep 3600\n    stop_grace_period: 1s\n`
+    expect((await engine.deploy(stackName, { compose: file, env: '' }, 'tester')).validation.ok).toBe(true)
+    expect((await finished('stack deploy', before, stackName)).exitCode).toBe(0)
+    await status('running', stackName)
+
+    expect((await update())!.status).toBe('unchecked')
+    await engine.checkUpdates()
+    expect(await update()).toMatchObject({ status: 'current', image, installed: v1, latest: v1 })
+
+    const v2 = await publish(2)
+    await engine.checkUpdates()
+    expect(await update()).toMatchObject({ status: 'available', installed: v1, latest: v2 })
+
+    before = lastId()
+    await engine.act(stackName, 'update', 'tester')
+    expect((await stack(stackName))!.updating).toBe(true)
+    expect((await finished('--resolve-image always', before, stackName)).exitCode).toBe(0)
+    await waitFor(async () => (await update())?.status === 'current')
+    expect(await update()).toMatchObject({ installed: v2, latest: v2 })
+
+    before = lastId()
+    await engine.remove(stackName, stackName, 'tester')
+    await finished('rm -r', before, stackName)
+  }, 180_000)
+})
+
 describe('swarm over HTTP', () => {
   let server: http.Server
   let base: string

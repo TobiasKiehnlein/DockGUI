@@ -1,12 +1,15 @@
 // Pure: turn what is on disk and what Docker runs into the stack → service → instance model.
 import { parse } from 'yaml'
 import type { Instance, Mode, Service, Stack } from '../schema.ts'
+import { parseImage, repoOf } from './registry.ts'
+import { evaluate, trackingKey, type Candidate, type Remotes } from './updates.ts'
 
 /** The fields of Docker's container list that DockGUI uses. */
 export type Container = {
   Id: string
   Names: string[]
-  Image: string
+  Image: string // the name it was created from, or an image ID if that name has moved on
+  ImageID: string
   State: string
   Status: string
   Labels: Record<string, string> | null
@@ -20,7 +23,7 @@ export type SwarmService = {
     Name: string
     Labels?: Record<string, string> | null
     Mode?: { Replicated?: { Replicas?: number }; Global?: object }
-    TaskTemplate?: { ContainerSpec?: { Image?: string } }
+    TaskTemplate?: { ContainerSpec?: { Image?: string; Labels?: Record<string, string> | null } }
   }
   Endpoint?: { Ports?: { PublishedPort?: number }[] | null }
 }
@@ -47,16 +50,30 @@ export type StackDir = {
 }
 export type Mount = { Source: string; Destination: string }
 
+/** What Docker knows about a local image, as far as update checks need it. */
+export type LocalImage = { repoDigests: string[]; labels: Record<string, string> }
+/** Everything update checks add to the picture. `tracked` is filled in: reference → digests in use. */
+export type UpdateInputs = {
+  images: Map<string, LocalImage | null> // by image ID; null if Docker no longer has it
+  remotes: Remotes
+  updating: Set<string> // stacks with an update queued or running
+  tracked?: Map<string, { image: string; digests: Set<string> }>
+}
+
 const PROJECT = 'com.docker.compose.project'
 const SERVICE = 'com.docker.compose.service'
 const WORKDIR = 'com.docker.compose.project.working_dir'
 export const NAMESPACE = 'com.docker.stack.namespace' // on swarm services and their containers
+const STACK_IMAGE = 'com.docker.stack.image' // on swarm services: the image as the compose file names it
+const OPT_OUT = 'dockgui.update-check'
+const optedOut = (labels: Record<string, string> | null | undefined) => labels?.[OPT_OUT]?.trim().toLowerCase() === 'false'
 
 /** Keys in a compose file that only one of the two deploy modes understands, as paths a person can find. */
 export type Signals = { swarm: string[]; compose: string[] }
 const COMPOSE_ONLY = ['build', 'container_name', 'depends_on', 'restart', 'network_mode', 'devices']
 
-type Declared = { services: { name: string; image: string }[]; relativeBinds: string[]; signals: Signals }
+type DeclaredService = { name: string; image: string; build: boolean }
+type Declared = { services: DeclaredService[]; relativeBinds: string[]; signals: Signals }
 
 const entries = (value: unknown): [string, any][] => (value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [])
 
@@ -70,7 +87,7 @@ export function declared(composeText: string): Declared {
     return out
   }
   for (const [name, svc] of entries(doc?.services)) {
-    out.services.push({ name, image: typeof svc?.image === 'string' ? svc.image : '' })
+    out.services.push({ name, image: typeof svc?.image === 'string' ? svc.image : '', build: svc?.build !== undefined })
     for (const v of Array.isArray(svc?.volumes) ? svc.volumes : []) {
       // short syntax "./data:/data[:ro]", long syntax { type: bind, source: ./data }
       const source = typeof v === 'string' ? (v.includes(':') ? v.split(':')[0]! : '') : v?.type === 'bind' ? String(v.source ?? '') : ''
@@ -143,7 +160,13 @@ function currentTasks(tasks: SwarmTask[]): SwarmTask[] {
 }
 
 /** `self` is set only when DockGUI runs in a container, `swarm` only on a swarm manager. */
-export function buildStacks(dirs: StackDir[], containers: Container[], self: Self | null, swarm: Swarm | null = null): Stack[] {
+export function buildStacks(
+  dirs: StackDir[],
+  containers: Container[],
+  self: Self | null,
+  swarm: Swarm | null = null,
+  updates: UpdateInputs = { images: new Map(), remotes: {}, updating: new Set() },
+): Stack[] {
   const pathDiffers = !!self && self.hostStacksDir !== self.stacksDir
   const hostDir = (d: StackDir) => (self?.hostStacksDir ? `${self.hostStacksDir}/${d.name}` : null)
 
@@ -181,16 +204,55 @@ export function buildStacks(dirs: StackDir[], containers: Container[], self: Sel
     node: hostname(t.NodeID),
   })
 
+  /** The image a Compose container runs, as an update check sees it. */
+  const composeCandidate = (c: Container, written?: DeclaredService): Candidate => {
+    // Docker shows an image ID in place of the name once the tag points elsewhere; the compose file still has the name.
+    const image = parseImage(c.Image) || !written?.image || written.image.includes('$') ? c.Image : written.image
+    const ref = parseImage(image)
+    const info = updates.images.get(c.ImageID)
+    // An image can carry digests from several repositories; only this one's say anything about this tag.
+    const repoDigests = (info?.repoDigests ?? []).flatMap((d) => {
+      const other = parseImage(d)
+      return ref && other?.digest && repoOf(other) === repoOf(ref) ? [other.digest] : []
+    })
+    return {
+      image,
+      // The classic image store keeps the digest an image was pulled as in RepoDigests. The containerd
+      // store names the image by that digest, and forgets the image once its tag has moved on.
+      digests: [...new Set([...repoDigests, c.ImageID])],
+      // The classic store has no digest for an image built here. The containerd store has, so the
+      // compose file's `build:` and the labels Compose puts on what it builds have to tell.
+      local: !!written?.build || (!!info && (repoDigests.length === 0 || PROJECT in info.labels)),
+      optedOut: optedOut(c.Labels),
+    }
+  }
+  /** The image a swarm service runs. Swarm pins the tag to the digest it resolved when the service was deployed. */
+  const swarmCandidate = (s: SwarmService): Candidate => {
+    const spec = s.Spec.TaskTemplate?.ContainerSpec
+    const pinned = parseImage(spec?.Image ?? '')?.digest
+    const here = containers.filter((c) => c.Labels?.['com.docker.swarm.service.id'] === s.ID).map((c) => c.ImageID)
+    return {
+      image: s.Spec.Labels?.[STACK_IMAGE] ?? (spec?.Image ?? '').replace(/@sha256:.*$/, ''),
+      digests: pinned ? [pinned] : [...new Set(here)],
+      local: false,
+      optedOut: optedOut(s.Spec.Labels) || optedOut(spec?.Labels),
+    }
+  }
+
   /** Declared services first, then filled with what runs: compose containers and swarm tasks. */
-  const toServices = (stack: string, declaredServices: { name: string; image: string }[]): Service[] => {
-    const services = new Map<string, Service>(declaredServices.map((s) => [s.name, { ...s, ports: [], replicas: null, instances: [] }]))
-    const get = (name: string, image: string) => {
-      const svc = services.get(name) ?? { name, image, ports: [], replicas: null, instances: [] }
+  const toServices = (stack: string, declaredServices: DeclaredService[]): Service[] => {
+    const blank = (name: string, image: string): Service => ({ name, image, ports: [], replicas: null, update: null, instances: [] })
+    const services = new Map<string, Service>(declaredServices.map((s) => [s.name, blank(s.name, s.image)]))
+    const candidates = new Map<string, Candidate[]>()
+    const get = (name: string, image: string, candidate: Candidate) => {
+      const svc = services.get(name) ?? blank(name, image)
       services.set(name, svc)
+      candidates.set(name, [...(candidates.get(name) ?? []), candidate])
       return svc
     }
     for (const c of composeOf.get(stack) ?? externalCompose.get(stack) ?? []) {
-      const svc = get(c.Labels?.[SERVICE] ?? containerName(c), c.Image)
+      const name = c.Labels?.[SERVICE] ?? containerName(c)
+      const svc = get(name, c.Image, composeCandidate(c, declaredServices.find((d) => d.name === name)))
       svc.image = c.Image
       svc.ports = publishedPorts([...svc.ports.map((PublicPort) => ({ PublicPort })), ...(c.Ports ?? [])])
       svc.instances.push(fromContainer(c))
@@ -198,13 +260,25 @@ export function buildStacks(dirs: StackDir[], containers: Container[], self: Sel
     for (const s of swarmOf.get(stack) ?? []) {
       const name = s.Spec.Name.startsWith(`${stack}_`) ? s.Spec.Name.slice(stack.length + 1) : s.Spec.Name
       const image = (s.Spec.TaskTemplate?.ContainerSpec?.Image ?? '').replace(/@sha256:.*$/, '') // the tag, without the pinned digest
-      const svc = get(name, image)
+      const svc = get(name, image, swarmCandidate(s))
       svc.image = image
       svc.ports = publishedPorts(s.Endpoint?.Ports)
       svc.replicas = s.Spec.Mode?.Replicated ? (s.Spec.Mode.Replicated.Replicas ?? 1) : null
       svc.instances.push(...tasks.filter((t) => t.ServiceID === s.ID).map((t) => fromTask(t, name)))
     }
-    for (const svc of services.values()) svc.instances.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+    for (const svc of services.values()) {
+      svc.instances.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+      const running = candidates.get(svc.name) ?? []
+      svc.update = evaluate(running, updates.remotes)
+      // Tell the checker which tags to ask the registries about, and what is in use under each.
+      for (const c of running) {
+        const key = !c.optedOut && !c.local ? trackingKey(c.image) : null
+        if (!key || !updates.tracked) continue
+        const entry = updates.tracked.get(key) ?? { image: c.image, digests: new Set<string>() }
+        for (const d of c.digests) entry.digests.add(d)
+        updates.tracked.set(key, entry)
+      }
+    }
     return [...services.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
 
@@ -239,7 +313,7 @@ export function buildStacks(dirs: StackDir[], containers: Container[], self: Sel
       warnings.push(`This stack is set to compose, but its file uses keys meant for swarm: ${decl.signals.swarm.join(', ')}. Compose ignores or rejects them.`)
     if (summary.deployedAs && summary.deployedAs !== mode)
       warnings.push(`This stack is set to ${mode}, but Docker is running it as a ${summary.deployedAs === 'swarm' ? 'swarm stack' : 'Compose project'}. Stop it before deploying it the other way.`)
-    return { name: d.name, managed: true, self: isSelf(d.name), dir: d.dir, composeFile: d.composeFile, version: d.version, mode, modeSource: source, warnings, ...summary }
+    return { name: d.name, managed: true, self: isSelf(d.name), dir: d.dir, composeFile: d.composeFile, version: d.version, mode, modeSource: source, warnings, updating: updates.updating.has(d.name), ...summary }
   })
 
   const folders = new Set(dirs.map((d) => d.name))
@@ -256,6 +330,7 @@ export function buildStacks(dirs: StackDir[], containers: Container[], self: Sel
       mode: summary.deployedAs!,
       modeSource: 'running',
       warnings: [],
+      updating: false,
       ...summary,
     }
   })

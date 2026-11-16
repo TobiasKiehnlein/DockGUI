@@ -178,8 +178,8 @@ Every setting is an env var with the prefix `DOCKGUI_`; exact names are fixed in
 - OIDC issuer, client ID, client secret, required group, group claim name
 - hide local login
 - admin password hash
-- update-check interval
-- MQTT broker and credentials, and whether Home Assistant may install updates
+- update-check interval in hours (default 6; 0 means only on request)
+- MQTT broker address, user name and password, and whether Home Assistant may install updates
 
 The data folder holds only what must survive restarts: the admin hash if set at first login, the session secret, and the update-check cache.
 
@@ -193,11 +193,69 @@ The UI is English only.
 - A badge appears on the stack and the service; its button pulls and redeploys.
 - DockGUI never installs an update by itself.
 
+### What is compared
+
+For every service that runs something, the digest of the image in use is compared with the digest its tag points to in the registry right now.
+
+- **The registry side** is one `HEAD` request on the tag's manifest. Docker Hub does not count `HEAD` against its pull limit.
+- **The local side** is what Docker recorded when the image was pulled. That is the digest the tag resolved to, which for a multi-platform image is the index, not the manifest of one platform. A `HEAD` on the tag returns the same kind of digest, so the two compare directly.
+- Where Docker keeps that digest depends on the image store, so DockGUI reads both places:
+  - classic store (the default up to Docker 28, checked on 27.5.1): in the image's `RepoDigests`, by repository. One image can carry several, and gets another when it is pulled by a platform's digest.
+  - containerd store (the default for new installs of Docker 29, checked on 29.4.0 and 29.9.3): the image ID itself is that digest. Once the tag has moved on, Docker forgets the old image entirely, so the container's image ID is all there is.
+- **Like with like:** if the registry's digest is an index and no local digest equals it, the index is fetched once and remembered. An image that is known only by one platform's manifest is still current if the index lists that manifest.
+- **Swarm** pins every service to the digest it resolved at deploy time (`image:tag@sha256:…`). That digest is compared, so tasks on other nodes are covered too.
+- After an update the badge goes away on its own: the comparison is made again whenever the stack list is rebuilt, against what the registry said last. No new request is needed.
+
+### What is skipped
+
+- A reference with a digest in it (`image@sha256:…`, with or without a tag).
+- An image built on the host. The classic store has no digest for such an image. The containerd store has one even for an image that was never pushed, so there DockGUI goes by the compose file's `build:` key and by the labels Compose puts on what it builds. A locally built image of a stack DockGUI has no compose file for can therefore show up as "check failed"; the opt-out label silences it.
+- A service labelled `dockgui.update-check=false`, on its containers (`labels:`) or, in swarm, on the service (`deploy.labels:`).
+- A service that runs nothing.
+
+### How it runs
+
+- The schedule runs in the server, whether or not a browser is open. The first check after a start waits 30 seconds, or until the interval since the last check has passed, so restarts in a row do not each ask every registry.
+- "Check now" starts a check and returns at once. The stack stream says that a check is running and brings the result.
+- Every registry request has a 10-second limit, and four run at a time.
+- An image that cannot be checked is recorded as failed with the reason, and is never shown as an update. The others are checked all the same.
+- What the registries said is kept in `update-checks.json` in the data folder, by tag, with the time of the check. Nothing else is in that file.
+- All stacks on the host are checked, also those DockGUI does not manage.
+- Registry requests are reads over HTTP and are not listed in the activity drawer. Pulling stays the docker CLI's job.
+
+### Logins
+
+- DockGUI reads the plain `auths` entries of Docker's own config: `$DOCKER_CONFIG/config.json`, or `~/.docker/config.json`. In its container that is `/root/.docker/config.json`, which has to be mounted from the host, read-only.
+- Logins kept in a credential store (`credsStore`, `credHelpers`) cannot be read from inside the container and are not used.
+- A login is sent only to the registry it belongs to and to the token server that registry names, and only over TLS unless the registry itself is a plain-HTTP one on the local network. It is never written to a log, an error message, the cache or the activity list.
+- A registry is reached the way the daemon reaches it: over TLS, or over plain HTTP if it is on `localhost` or in the daemon's list of insecure registries. A registry named `localhost` in an image reference is the Docker host's, which DockGUI's container cannot reach; such images show as "check failed".
+
+### In the UI
+
+- A stack with an update shows an "Update" pill in the list and "Update available" in its header; each affected service shows "Update available". The button is the stack's existing Update.
+- On DockGUI's own stack that button is the self-update (see "External stacks").
+- External stacks are checked and get the badge, but no button: DockGUI has no compose file to pull and deploy from. The badge says so.
+- Below the list: when the registries were last asked, "Check now", and how many checks failed, with the reasons.
+- A failed check shows as "Check failed" on the service, with the reason.
+
 ### Home Assistant
 
 - MQTT auto-discovery, with no YAML needed on the Home Assistant side.
 - One device per stack, one `update` entity per service. Topics live under `dockgui/`.
 - The "Install" button in Home Assistant triggers pull-and-redeploy only when enabled by env var. It is off by default, because anyone who can publish to the broker could otherwise trigger deploys.
+
+How it is built:
+
+- MQTT is off unless a broker address is configured.
+- Topics are `dockgui/<host>/…`, and devices are `dockgui_<host>_<stack>`, where `<host>` is the name of the machine Docker runs on. Two DockGUIs can share a broker, and the IDs survive a new DockGUI container. They change if the Docker host is renamed.
+- A service gets an entity if it is tracked: not for pinned, locally built or opted-out services, nor for a service that runs nothing. A stack without entities has no device. External stacks are included.
+- The versions Home Assistant shows are the tag and the first twelve hex digits of the digest, for example `2.13@1a2b3c4d5e6f`. Home Assistant offers an update whenever installed and latest differ, so after a failed check, or before the first one, latest is set to the installed version.
+- Availability is one topic per DockGUI, `dockgui/<host>/availability`, with a last will of `offline`.
+- When Home Assistant announces `online` on `homeassistant/status`, everything is sent again.
+- Messages are retained. When a stack or service disappears, its discovery and state messages are cleared, which removes the device from Home Assistant. Leftovers of an earlier run are cleared on connect, but never while Docker is not answering, because then the stack list is incomplete.
+- Install: only when switched on does the discovery message carry a `command_topic`, and without one Home Assistant offers no Install. DockGUI ignores install commands when the setting is off, whoever publishes them, and ignores retained ones always.
+- An install updates the whole stack, because that is what the Update button does. While it runs, every entity of the stack reports `in_progress`. The command shows in the activity drawer as triggered by "Home Assistant".
+- Install is offered only for stacks DockGUI can update: not for external stacks.
 
 ## Milestones
 
@@ -244,6 +302,10 @@ What the mockup does not show follows the same language: dialogs and the activit
 - The workspace stays on TypeScript 6 until `vue-tsc` runs on TypeScript 7.
 - The swarm integration suite turns Docker Desktop into a one-node swarm if it is not one, and leaves the swarm again afterwards. If it already was a swarm, it is left as it was.
 - Tests run with a Docker config of their own (`.dev/docker-config`): the developer's contexts and CLI plugins, but no credential store. They pull only public images, and so neither depend on registry logins nor hand them to a swarm through `--with-registry-auth`.
+- Update checks are tested against a registry in a container (`dev/compose.yaml`, `localhost:5980`, no login). The tests build tiny images, push them there, and move a tag inside the registry the way a publisher would, so the local copy stays as it was. The registry client's login paths (Basic, Bearer token, refusal, rate limit, time limit) are unit-tested against a stand-in server in the test process.
+- A check covers every image in use on the machine, so a test run also sends anonymous `HEAD` requests to the public registries of whatever else is running there. It uses no logins and pulls nothing.
+- MQTT is tested against a broker in a container (`dev/compose.yaml`, `localhost:1884`, no login): the exact messages, the clean-up of leftovers, the resend on Home Assistant's birth message, and the install command with the setting off and on.
+- Home Assistant itself is not part of `pnpm test`. `pnpm ha-check` (`server/test/ha-check`) starts a fresh Home Assistant and a broker in containers, sets that Home Assistant up, runs DockGUI's engine and MQTT code against it, reads the result back through Home Assistant's API and removes the containers again. It pulls the Home Assistant image, about 2 GB, and takes a few minutes. Run it after a change to the MQTT messages, and when a Home Assistant release changes MQTT discovery.
 
 ## To verify while building
 
@@ -281,12 +343,27 @@ Accepted. Settled on 2026-11-13 with real deploys to a one-node swarm on Docker 
 
 ### Home Assistant MQTT discovery for `update` entities
 
-From the [MQTT update](https://www.home-assistant.io/integrations/update.mqtt/) and [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/) pages.
+Settled on 2026-11-16 against a real Home Assistant 2026.11.1 in a container on Docker Desktop, on a Mosquitto 2 broker, with DockGUI's engine and MQTT code publishing a real stack from the test registry. `pnpm ha-check` repeats the check (see "Development and tests"). The format is from the [MQTT update](https://www.home-assistant.io/integrations/update.mqtt/) and [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/) pages.
 
 - One discovery message per stack on `homeassistant/device/<id>/config`, with `dev` (needs `ids`), `o` (origin, required) and `cmps`. Each component needs `p: "update"` and a `unique_id`.
-- State is JSON on the entity's `state_topic`: `installed_version` (required), and optionally `latest_version`, `title`, `release_summary`, `release_url`, `entity_picture`, `in_progress`, `update_percentage`.
-- Install: Home Assistant publishes `payload_install` to `command_topic`. `payload_install` has no default, so set it.
-- To remove a device, publish an empty retained payload to its discovery topic.
-- Home Assistant announces itself with `online` on `homeassistant/status`; resend discovery when that arrives rather than relying only on retained messages.
+- State is JSON on the entity's `state_topic`: `installed_version` (required), and optionally `latest_version`, `title`, `release_summary`, `release_url`, `entity_picture`, `in_progress`, `update_percentage`. DockGUI sends the first two and `in_progress`; `title` goes in the discovery message.
+- **What makes the Install button appear: the `command_topic`.** Without it the entity has `supported_features` 4 (progress only), Home Assistant shows no Install button, and calling `update.install` on it is refused. With it the value is 5 (install and progress), and pressing Install publishes `payload_install` to that topic. `payload_install` has no default, so it is set.
+- Sending the discovery message again with or without `command_topic` changes the existing entity in place. That is how the setting takes effect after a restart of DockGUI.
+- To remove a device, publish an empty retained payload to its discovery topic. Its entities go with it.
+- Home Assistant announces itself with `online` on `homeassistant/status` when it starts; DockGUI sends everything again when that arrives.
 - Availability: `availability_topic` with `online` and `offline`.
-- Not stated in the docs: what makes the Install button appear. Home Assistant's source enables it when `command_topic` is set, so leave that key out when installs are disabled. Confirm against a real Home Assistant in milestone 3.
+
+What was seen in Home Assistant:
+
+- The stack as a device with DockGUI as manufacturer, "Compose stack" as model and a link back to the stack's page.
+- One `update` entity per checked service, named `<stack> <service>`, and none for a service with the opt-out label.
+- The entity going from `off` to `on` when a newer image was pushed and checked, with the two versions as DockGUI sent them.
+- With installs off: no Install, `update.install` refused, and an `install` published straight to the command topic ignored by DockGUI.
+- With installs on: Install runs `compose pull` and `compose up -d` through the normal command runner as "Home Assistant", the entity shows the update in progress while it runs, and afterwards installed and latest agree again for every service of the stack.
+- A stack DockGUI does not manage has entities but no Install, also with installs on.
+- After a restart of Home Assistant the entities are back with their state.
+- Deleting the stack removes its device and entities.
+
+A broker that wants a user name and password was checked by hand with a Mosquitto container: the right login connects and announces the devices, a wrong one is refused and reported without the password, and the password is in no message.
+
+Not checked: a broker that needs TLS, and Home Assistant's own UI in a browser. The entity's features and state were read through Home Assistant's API, which is what its UI draws from.

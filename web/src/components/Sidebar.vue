@@ -4,7 +4,8 @@ import { computed, ref } from 'vue'
 import { api, HOST, messageOf, type Mode, type Stack } from '@/api.ts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { auth, go, host, loadAuth, reconnecting, selectedName, stackPath, stacks } from '@/state.ts'
+import { ago } from '@/lib/text.ts'
+import { auth, go, host, loadAuth, now, reconnecting, selectedName, stackPath, stacks, updatesFor } from '@/state.ts'
 
 const filter = ref('')
 const matching = (managed: boolean) =>
@@ -36,6 +37,13 @@ async function create() {
   }
 }
 
+// ---- update checks ----
+/** The services whose registry could not be asked, as "stack / service: why". */
+const failedChecks = computed(() =>
+  (stacks.value ?? []).flatMap((s) => s.services.filter((v) => v.update?.status === 'failed').map((v) => `${s.name} / ${v.name}: ${v.update!.detail}`)),
+)
+const checkNow = () => api.updates.check.mutate({ host: HOST }).catch(() => {})
+
 const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial' ? 'running' : 'stopped')
 </script>
 
@@ -57,7 +65,8 @@ const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial'
         <li v-for="s in group" :key="s.name">
           <a class="stack" :href="stackPath(s.name)" :data-state="dotState(s)" :aria-current="s.name === selectedName ? 'page' : undefined" @click.prevent="go(stackPath(s.name))">
             <span class="dot"></span><span class="name">{{ s.name }}</span>
-            <span v-if="s.self" class="pill off">This tool</span>
+            <span v-if="updatesFor(s)" class="pill warn" :title="`A newer image is available for ${updatesFor(s)} of its services`">Update</span>
+            <span v-else-if="s.self" class="pill off">This tool</span>
             <span v-else-if="s.status === 'running'" class="count">{{ s.services.length }}</span>
             <span v-else-if="s.status === 'partial'" class="count">{{ s.running }}/{{ s.services.length }}</span>
             <span v-else class="pill off">{{ s.status === 'stopped' ? 'Stopped' : 'Not deployed' }}</span>
@@ -67,6 +76,13 @@ const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial'
       <li v-if="stacks && !managed.length && !external.length" class="group">{{ filter ? 'No stack matches.' : 'No stacks yet. Create one with +.' }}</li>
     </ul>
 
+    <p v-if="stacks" class="checks">
+      <span v-if="host.updates.checking">Checking for updates…</span>
+      <span v-else-if="host.updates.checkedAt" :title="host.updates.everyHours ? `Checked every ${host.updates.everyHours} hours` : 'Checked only when you ask'">Updates checked {{ ago(host.updates.checkedAt, now) }}</span>
+      <span v-else>Updates not checked yet</span>
+      <button class="link" :disabled="host.updates.checking" title="Ask the registries now whether the images in use have changed. Nothing is pulled." @click="checkNow">Check now</button>
+      <span v-if="failedChecks.length && !host.updates.checking" class="failed" :title="failedChecks.join('\n')">{{ failedChecks.length }} could not be checked</span>
+    </p>
     <div v-if="reconnecting" class="pill warn self-start">Reconnecting…</div>
     <div v-else-if="host.problem" class="pill warn self-start" :title="host.problem">Docker is not answering</div>
     <div class="card user">

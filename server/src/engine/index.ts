@@ -10,8 +10,10 @@ import type { LogLine, Mode, Snapshot, Stack, StackFiles, Validation } from '../
 import { envNames, exportedEnv, parseValidation, scaleStep, steps, type Action, type Step, type Target } from './commands.ts'
 import { createDocker } from './docker.ts'
 import * as files from './files.ts'
-import { buildStacks, mapToHost, NAMESPACE, type Container, type Self, type StackDir, type Swarm } from './model.ts'
+import { buildStacks, mapToHost, NAMESPACE, type Container, type LocalImage, type Self, type StackDir, type Swarm, type UpdateInputs } from './model.ts'
+import { createRegistry, loadCredentials, parseImage } from './registry.ts'
 import { createRunner, type Meta } from './runner.ts'
+import type { Remotes } from './updates.ts'
 
 export class EngineError extends Error {
   code: 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT'
@@ -27,8 +29,12 @@ export type Engine = Awaited<ReturnType<typeof createEngine>>
 const SHELL = ['/bin/sh', '-c', 'command -v bash >/dev/null 2>&1 && exec bash; exec sh']
 const byTime = (a: LogLine, b: LogLine) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)
 
-/** `dockerTimeoutMs` is how long one Docker API read may take before it is given up on. */
-export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: number }) {
+/**
+ * `dockerTimeoutMs` is how long one Docker API read may take before it is given up on.
+ * `dataDir` is where update checks are remembered; without it they are kept in memory only.
+ * `updateCheckHours` is how often the registries are asked on their own; 0 means only when asked.
+ */
+export async function createEngine(opts: { stacksDir: string; dataDir?: string; updateCheckHours?: number; dockerTimeoutMs?: number }) {
   const stacksDir = path.resolve(opts.stacksDir)
   await fs.mkdir(stacksDir, { recursive: true })
   const runner = createRunner()
@@ -62,7 +68,15 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
   let swarm: Swarm | null = null // set while this host is a swarm manager
   let nodeId = ''
   let problem: string | null = null
-  let snapshot: Snapshot = { manager: false, problem: null, stacks: [] }
+  // Update checks: what Docker knows the images in use by, and what the registries said about their tags.
+  const everyHours = opts.updateCheckHours ?? 0
+  const images = new Map<string, LocalImage | null>()
+  const updating = new Set<string>()
+  let tracked: NonNullable<UpdateInputs['tracked']> = new Map()
+  let remotes: Remotes = {}
+  let checkedAt: number | null = null
+  let checking: Promise<void> | null = null
+  let snapshot: Snapshot = { manager: false, problem: null, updates: { checking: false, checkedAt: null, everyHours }, stacks: [] }
   let snapshotJson = ''
   let refreshing: Promise<unknown> = Promise.resolve()
 
@@ -76,7 +90,7 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
       nodeId = ''
       return null
     }
-    nodeId ||= await docker.nodeId()
+    nodeId ||= (await docker.info()).nodeId
     const [tasks, nodes] = await Promise.all([docker.tasks(), docker.nodes()])
     return { nodeId, services, tasks, nodes }
   }
@@ -87,13 +101,21 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
       if (askDocker) {
         try {
           ;[containers, swarm] = await Promise.all([docker.containers(), readSwarm()])
+          // Look up images that are new to us; forget the ones nothing runs any more.
+          const inUse = new Set(containers.map((c) => c.ImageID))
+          for (const id of images.keys()) if (!inUse.has(id)) images.delete(id)
+          // One image the daemon will not describe is asked about again next time, and holds nothing up.
+          await Promise.all([...inUse].filter((id) => !images.has(id)).map((id) => docker.image(id).then((info) => void images.set(id, info), () => {})))
           problem = null
         } catch (e) {
           // Keep listing the stacks with what was last known, rather than freezing with the daemon.
           problem = `Docker is not answering, so the status shown may be out of date. (${(e as Error).message})`
         }
       }
-      const fresh: Snapshot = { manager: !!swarm, problem, stacks: buildStacks(await files.scan(stacksDir, cache), containers, self, swarm) }
+      const seen: typeof tracked = new Map()
+      const stacks = buildStacks(await files.scan(stacksDir, cache), containers, self, swarm, { images, remotes, updating, tracked: seen })
+      tracked = seen
+      const fresh: Snapshot = { manager: !!swarm, problem, updates: { checking: !!checking, checkedAt, everyHours }, stacks }
       const json = JSON.stringify(fresh)
       if (json !== snapshotJson) {
         snapshot = fresh
@@ -168,10 +190,13 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
   })
   /** Queue commands behind whatever the stack is doing, and refresh when they are through. */
   const queue = (stack: string, plan: Step[], meta: Meta) =>
-    void runner
+    runner
       .enqueue(stack, () => runner.execAll(plan, meta))
       .catch(() => {})
-      .then(() => refresh().catch(() => {}))
+      .then(() => {
+        images.clear() // a pull can give an image we already know a new digest
+        return refresh().catch(() => {})
+      })
 
   // ---- files ----
 
@@ -244,7 +269,16 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
       if (stack.status === 'down') plan = []
       plan.push({ argv: ['rm', '-r', stack.dir!], cwd: stacksDir })
     }
-    queue(name, plan, await metaFor(stack, user))
+    const done = queue(name, plan, await metaFor(stack, user))
+    if (action === 'update') {
+      // Shown in the UI and to Home Assistant for as long as the update is queued or running.
+      updating.add(name)
+      void refresh(false).catch(() => {})
+      void done.then(() => {
+        updating.delete(name)
+        return refresh(false).catch(() => {})
+      })
+    }
   }
 
   /** Save, validate, and deploy only if the file is valid. */
@@ -273,8 +307,73 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
     if (stack.self) throw new EngineError('BAD_REQUEST', 'DockGUI cannot do this to its own stack. Use the docker CLI on the host.')
     if (stack.services.find((s) => s.name === service)?.replicas == null)
       throw new EngineError('BAD_REQUEST', `"${service}" is not a replicated swarm service that is running, so it cannot be scaled`)
-    queue(name, [scaleStep(targetOf(stack, 'swarm'), service, replicas)], await metaFor(stack, user))
+    void queue(name, [scaleStep(targetOf(stack, 'swarm'), service, replicas)], await metaFor(stack, user))
   }
+
+  // ---- update checks ----
+
+  const cacheFile = opts.dataDir ? path.join(opts.dataDir, 'update-checks.json') : null
+  if (cacheFile)
+    try {
+      const saved = JSON.parse(await fs.readFile(cacheFile, 'utf8'))
+      if (saved?.remotes && typeof saved.remotes === 'object') remotes = saved.remotes
+      checkedAt = typeof saved?.checkedAt === 'number' ? saved.checkedAt : null
+    } catch {} // no cache yet, or one we cannot read: start over
+
+  /**
+   * Ask the registries what every tag in use points to now. Never pulls and never deploys.
+   * One image that cannot be checked is recorded as failed and does not stop the others.
+   */
+  function checkUpdates(): Promise<void> {
+    checking ??= (async () => {
+      try {
+        images.clear()
+        await refresh() // also tells watchers that a check has started
+        const { insecureRegistries } = await docker.info().catch(() => ({ insecureRegistries: [] as string[] }))
+        const registry = createRegistry({ credentials: await loadCredentials(), insecure: insecureRegistries })
+        const next: Remotes = {}
+        const todo = [...tracked]
+        // ponytail: four requests at a time, each with its own time limit. Raise it if a host
+        // with hundreds of images ever takes too long; registries limit by request count, not speed.
+        await Promise.all(
+          Array.from({ length: 4 }, async () => {
+            for (let job = todo.pop(); job; job = todo.pop()) {
+              const [key, { image, digests }] = job
+              const before = remotes[key]
+              try {
+                const ref = parseImage(image)!
+                const head = await registry.head(ref)
+                // An index is fetched once per digest, and only if the plain comparison says "update":
+                // it settles whether an image pulled by a platform's digest is the current one after all.
+                let children = before?.digest === head.digest ? before.children : []
+                if (head.index && !digests.has(head.digest) && !children.length) children = await registry.children(ref, head.digest).catch(() => [])
+                next[key] = { digest: head.digest, children, checkedAt: Date.now(), error: null }
+              } catch (e) {
+                next[key] = { digest: null, children: [], checkedAt: Date.now(), error: (e as Error).message }
+              }
+            }
+          }),
+        )
+        remotes = next
+        checkedAt = Date.now()
+        if (cacheFile) await fs.mkdir(path.dirname(cacheFile), { recursive: true }).then(() => fs.writeFile(cacheFile, JSON.stringify({ checkedAt, remotes })))
+      } finally {
+        checking = null
+        await refresh(false).catch(() => {})
+      }
+    })()
+    return checking
+  }
+
+  // On its own schedule, whether or not a browser is open. A fresh start waits a little, so that
+  // restarts in a row do not each ask every registry.
+  let nextCheck: NodeJS.Timeout | undefined
+  const scheduleCheck = (inMs: number) => {
+    if (!everyHours || closing.signal.aborted) return
+    nextCheck = setTimeout(() => void checkUpdates().catch(() => {}).finally(() => scheduleCheck(everyHours * 3_600_000)), inMs)
+    nextCheck.unref()
+  }
+  scheduleCheck(Math.max(Math.min(30_000, everyHours * 1_800_000), (checkedAt ?? 0) + everyHours * 3_600_000 - Date.now()))
 
   // ---- logs ----
 
@@ -392,6 +491,15 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
       const { manager, problem } = await refresh()
       return { manager, problem }
     },
+    /** The name of the machine Docker runs on. Unlike DockGUI's own host name, it survives a new container. */
+    node: (await docker.info().catch(() => ({ name: '' }))).name || os.hostname(),
+    /** The latest snapshot, and a call on every later one. Unlike `watch`, this starts no polling. */
+    snapshot: () => snapshot,
+    onChange(listener: (snapshot: Snapshot) => void) {
+      emitter.on('stacks', listener)
+      return () => void emitter.off('stacks', listener)
+    },
+    checkUpdates,
     watch,
     files: async (name: string) => (await findManaged(name), files.read(stacksDir, name)),
     create,
@@ -409,6 +517,7 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
     close: () => {
       closing.abort()
       clearTimeout(soon)
+      clearTimeout(nextCheck)
       clearInterval(poll)
     },
   }

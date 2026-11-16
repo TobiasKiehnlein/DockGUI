@@ -31,11 +31,11 @@ The design behind this list is in [docs/design.md](docs/design.md).
 
 ## Milestone 3: Updates
 
-- [ ] Digest comparison on a schedule, plus "check now"
-- [ ] Skip rules and the `dockgui.update-check=false` label
-- [ ] Badges with a pull-and-redeploy button
-- [ ] MQTT with Home Assistant auto-discovery: one device per stack, one `update` entity per service
-- [ ] Optional "Install" from Home Assistant, off by default
+- [x] Digest comparison on a schedule, plus "check now"
+- [x] Skip rules and the `dockgui.update-check=false` label
+- [x] Badges with a pull-and-redeploy button
+- [x] MQTT with Home Assistant auto-discovery: one device per stack, one `update` entity per service
+- [x] Optional "Install" from Home Assistant, off by default
 
 ## Wanted later
 

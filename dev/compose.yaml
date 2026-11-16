@@ -1,7 +1,8 @@
-# A mock OpenID Connect provider for development and tests. Run it only on local Docker Desktop.
-# Its login page takes any username: "alice" is in the "admins" group, everyone else is not.
+# What development and the tests need beside DockGUI. Run it only on local Docker Desktop.
 name: dockgui-dev
 services:
+  # A mock OpenID Connect provider. Its login page takes any username: "alice" is in the
+  # "admins" group, everyone else is not.
   oidc:
     image: ghcr.io/navikt/mock-oauth2-server:6.1.5
     ports:
@@ -20,3 +21,19 @@ services:
             }
           ]
         }
+
+  # An image registry for update checks: push an image, pull it, then push a changed one under the
+  # same tag. Nothing is kept when the container goes.
+  registry:
+    image: registry:2
+    ports:
+      - "127.0.0.1:5980:5000"
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+
+  # An MQTT broker that takes anyone, reachable from this machine only.
+  mqtt:
+    image: eclipse-mosquitto:2
+    command: mosquitto -c /mosquitto-no-auth.conf
+    ports:
+      - "127.0.0.1:1884:1883"

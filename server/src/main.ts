@@ -3,6 +3,7 @@ import { hashPassword } from './auth.ts'
 import { loadConfig } from './config.ts'
 import { createEngine } from './engine/index.ts'
 import { createApp } from './http.ts'
+import { startMqtt } from './mqtt.ts'
 
 /** Read a line from the terminal without showing it, or all of stdin when piped. */
 async function readPassword(): Promise<string> {
@@ -41,14 +42,16 @@ if (command === 'hash-password') {
   console.log(await hashPassword(password))
 } else if (command === 'serve') {
   const config = loadConfig()
-  const engine = await createEngine({ stacksDir: config.stacksDir })
+  const engine = await createEngine({ stacksDir: config.stacksDir, dataDir: config.dataDir, updateCheckHours: config.updateCheckHours })
   const server = await createApp(config, engine)
+  const broker = config.mqtt ? startMqtt(config.mqtt, engine, { version: config.version, publicUrl: config.publicUrl }) : null
   server.listen(config.port, () => console.log(`DockGUI is listening on port ${config.port}. Stacks: ${config.stacksDir}`))
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
-    process.on(signal, () => {
+    process.on(signal, async () => {
       engine.close()
       server.close()
       server.closeAllConnections()
+      await broker?.close().catch(() => {}) // says "offline" to Home Assistant on the way out
       process.exit(0)
     })
 } else {

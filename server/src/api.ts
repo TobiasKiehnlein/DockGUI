@@ -102,6 +102,11 @@ export const appRouter = t.router({
     }),
   }),
 
+  updates: t.router({
+    /** Ask the registries now. Returns at once; the result arrives with the stack list. */
+    check: onHost.mutation(({ ctx }) => void ctx.engine.checkUpdates().catch(() => {})),
+  }),
+
   activity: t.router({
     /** Everything the command runner remembers, then each change as it happens. */
     watch: onHost.subscription(async function* ({ ctx, signal }): AsyncGenerator<ActivityEvent> {

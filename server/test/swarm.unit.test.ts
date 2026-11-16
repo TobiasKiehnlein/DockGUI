@@ -224,7 +224,7 @@ describe('stack model on a swarm manager', () => {
     expect(deployed.services[0]).toMatchObject({ replicas: 0, instances: [] })
     const removed = buildStacks([dir('shop', SWARM_FILE, 'swarm')], [], null, empty)[0]!
     expect(removed).toMatchObject({ status: 'down', deployedAs: null })
-    expect(removed.services[0]).toMatchObject({ name: 'web', image: 'nginx:alpine', replicas: null, instances: [] }) // from the file
+    expect(removed.services[0]).toMatchObject({ name: 'web', image: 'nginx:alpine', replicas: null, update: null, instances: [] }) // from the file
   })
 
   it('has no replica count for a global service', () => {
@@ -240,7 +240,7 @@ describe('stack model on a swarm manager', () => {
       return [s.mode, s.modeSource]
     }
     const web = service('shop', 'web')
-    const composeContainer: Container = { Id: 'c', Names: ['/shop-web-1'], Image: 'nginx', State: 'exited', Status: 'Exited (0)', Labels: { 'com.docker.compose.project': 'shop', 'com.docker.compose.service': 'web' }, Ports: [] }
+    const composeContainer: Container = { Id: 'c', Names: ['/shop-web-1'], Image: 'nginx', ImageID: 'sha256:img', State: 'exited', Status: 'Exited (0)', Labels: { 'com.docker.compose.project': 'shop', 'com.docker.compose.service': 'web' }, Ports: [] }
     expect(guess('services:\n  web:\n    image: x\n    restart: always\n', swarmOf([web], []))).toEqual(['swarm', 'running'])
     expect(guess(SWARM_FILE.replace('replicas: 2', 'mode: global'), empty, [composeContainer])).toEqual(['compose', 'running'])
     expect(guess('services:\n  web:\n    image: x\n    deploy:\n      placement:\n        constraints: []\n')).toEqual(['swarm', 'keys'])
@@ -283,7 +283,7 @@ describe('stack model on a swarm manager', () => {
 
   it('recognises its own swarm stack by the container it runs in', () => {
     const web = service('dockgui', 'app')
-    const own: Container = { Id: 'me-full', Names: ['/dockgui_app.1.x'], Image: 'dockgui', State: 'running', Status: 'Up', Labels: { 'com.docker.stack.namespace': 'dockgui' }, Ports: null }
+    const own: Container = { Id: 'me-full', Names: ['/dockgui_app.1.x'], Image: 'dockgui', ImageID: 'sha256:img', State: 'running', Status: 'Up', Labels: { 'com.docker.stack.namespace': 'dockgui' }, Ports: null }
     const stacks = buildStacks([], [own], { id: 'me', stacksDir: '/opt/stacks', hostStacksDir: '/opt/stacks' }, swarmOf([web], [task(web, 1, 'running', { container: 'me-full' })]))
     expect(stacks[0]).toMatchObject({ name: 'dockgui', self: true })
   })

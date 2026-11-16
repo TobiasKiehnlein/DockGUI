@@ -1,0 +1,17 @@
+# A real Home Assistant and a broker for it, only for check.ts next to this file.
+# Local Docker Desktop only. check.ts starts it fresh and removes it again, volume included.
+name: dockgui-ha-check
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    ports:
+      - "127.0.0.1:8123:8123"
+    volumes:
+      - config:/config
+  mqtt:
+    image: eclipse-mosquitto:2
+    command: mosquitto -c /mosquitto-no-auth.conf
+    ports:
+      - "127.0.0.1:1885:1883"
+volumes:
+  config:

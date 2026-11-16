@@ -43,7 +43,9 @@ export const stackPath = (name: string) => `/stack/${encodeURIComponent(name)}`
 
 export const stacks = ref<Stack[] | null>(null) // null until the first snapshot
 /** What this host can do: on a swarm manager a stack is deployed with compose or as a swarm stack. */
-export const host = ref({ manager: false, problem: null as string | null })
+export const host = ref({ manager: false, problem: null as string | null, updates: { checking: false, checkedAt: null as number | null, everyHours: 0 } })
+/** How many services of a stack have a newer image waiting in their registry. */
+export const updatesFor = (stack: Stack) => stack.services.filter((s) => s.update?.status === 'available').length
 export const commands = ref<Command[]>([])
 export const reconnecting = ref(false)
 export const now = ref(Date.now()) // ticks, so "2 minutes ago" and running timers stay current
@@ -69,7 +71,7 @@ function connect() {
       {
         onData(snapshot) {
           stacks.value = snapshot.stacks
-          host.value = { manager: snapshot.manager, problem: snapshot.problem }
+          host.value = { manager: snapshot.manager, problem: snapshot.problem, updates: snapshot.updates }
         },
         onConnectionStateChange: (s) => (reconnecting.value = s.state === 'connecting' && !!s.error),
       },

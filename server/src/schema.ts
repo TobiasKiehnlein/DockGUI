@@ -32,6 +32,17 @@ export const service = z.object({
   image: z.string(),
   ports: z.array(z.number()), // published host ports
   replicas: z.number().nullable(), // wanted replicas of a replicated swarm service; null otherwise
+  // Whether the registry has something newer under the same tag. Null for a service that runs nothing.
+  update: z
+    .object({
+      status: z.enum(['available', 'current', 'failed', 'unchecked', 'skipped']),
+      image: z.string(), // the reference that is tracked: "nginx:alpine"
+      detail: z.string(), // why it was skipped, or what went wrong
+      installed: z.string().nullable(), // digest of the image in use
+      latest: z.string().nullable(), // digest the tag points to in the registry
+      checkedAt: z.number().nullable(),
+    })
+    .nullable(),
   instances: z.array(instance),
 })
 export type Service = z.infer<typeof service>
@@ -49,6 +60,7 @@ export const stack = z.object({
   deployedAs: mode.nullable(), // what Docker runs under this name right now
   status: z.enum(['running', 'partial', 'stopped', 'down']),
   running: z.number(), // services with at least one running instance
+  updating: z.boolean(), // an update of this stack is queued or running
   services: z.array(service),
   warnings: z.array(z.string()),
 })
@@ -58,6 +70,11 @@ export type Stack = z.infer<typeof stack>
 export const snapshot = z.object({
   manager: z.boolean(), // this host is a swarm manager, so stacks can be deployed either way
   problem: z.string().nullable(), // Docker is not answering; status may be out of date
+  updates: z.object({
+    checking: z.boolean(), // a check of the registries is running right now
+    checkedAt: z.number().nullable(), // when the last one finished
+    everyHours: z.number(), // 0: only when asked
+  }),
   stacks: z.array(stack),
 })
 export type Snapshot = z.infer<typeof snapshot>

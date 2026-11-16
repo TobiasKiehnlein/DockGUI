@@ -422,6 +422,24 @@
     color: var(--faint);
   }
 
+  /* when the registries were last asked, and a way to ask now */
+  .checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    margin: 0;
+    padding: 0 12px;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .checks .link {
+    font-size: 12px;
+  }
+  .checks .failed {
+    flex-basis: 100%;
+    color: var(--warn);
+  }
+
   .user {
     display: flex;
     align-items: center;

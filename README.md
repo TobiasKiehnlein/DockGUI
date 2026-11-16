@@ -2,7 +2,7 @@
 
 A web UI for Docker Compose stacks, modelled on Dockge. A stack is a folder with a compose file; DockGUI only runs `docker` commands you could type yourself, and shows every one of them.
 
-The design is in [docs/design.md](docs/design.md), the work list in [ROADMAP.md](ROADMAP.md). Milestones 1 (Compose core) and 2 (Swarm) are built; update checks are not.
+The design is in [docs/design.md](docs/design.md), the work list in [ROADMAP.md](ROADMAP.md). All three milestones are built: Compose core, Swarm, and update checks with Home Assistant.
 
 ## Run it
 
@@ -37,6 +37,11 @@ All settings are environment variables in DockGUI's own compose file.
 | `DOCKGUI_OIDC_GROUP_CLAIM` | `groups` | Claim the groups are read from |
 | `DOCKGUI_ADMIN_PASSWORD_HASH` | | Hash for the local admin; wins over one set at first login |
 | `DOCKGUI_HIDE_LOCAL_LOGIN` | `false` | Remove the local admin login. Needs OIDC |
+| `DOCKGUI_UPDATE_CHECK_HOURS` | `6` | How often the registries are asked whether images have changed, at most `596` (24 days). `0`: only on "Check now" |
+| `DOCKGUI_MQTT_URL` | | Address of an MQTT broker, `mqtt://host:1883` or `mqtts://…`. Setting it turns the Home Assistant integration on |
+| `DOCKGUI_MQTT_USERNAME` | | |
+| `DOCKGUI_MQTT_PASSWORD` | | |
+| `DOCKGUI_MQTT_INSTALL` | `false` | Let the Install button in Home Assistant update a stack |
 
 Register `<public URL>/auth/oidc/callback` as the redirect address with the provider.
 
@@ -45,6 +50,34 @@ Create a password hash (it contains no `$`, so it is safe in a compose file):
 ```bash
 docker compose run --rm dockgui hash-password
 ```
+
+## Update checks
+
+DockGUI asks the registries whether the images in use have changed: it compares the digest of each running image with the digest its tag points to now. It does this every 6 hours and when you press "Check now". A stack with a newer image gets an "Update" badge; its Update button pulls and redeploys. DockGUI never installs an update by itself.
+
+- Not checked: images pinned to a digest, images built on the host, and services labelled `dockgui.update-check=false`.
+- A check that fails (registry down, rate limit, no access) shows as "Check failed" with the reason, never as an update.
+- Stacks that DockGUI does not manage are checked too. They get the badge but no button.
+
+For private images DockGUI needs the registry logins. It reads the plain `auths` entries of Docker's config, which inside its container is `/root/.docker/config.json`. Mount the host's file there, read-only:
+
+```yaml
+    volumes:
+      - /root/.docker/config.json:/root/.docker/config.json:ro
+```
+
+Logins kept in a credential store (`credsStore` in that file) cannot be read from inside the container. Public images need no login.
+
+## Home Assistant
+
+With `DOCKGUI_MQTT_URL` set, DockGUI announces itself to Home Assistant over MQTT. Nothing has to be configured in Home Assistant beyond its MQTT integration on the same broker.
+
+- Every stack becomes a device, and every service that is checked for updates an `update` entity on it.
+- The entity shows the installed and the latest version as tag and short digest, for example `2.13@1a2b3c4d5e6f`.
+- Topics are under `dockgui/<docker host name>/`.
+- The Install button appears in Home Assistant only with `DOCKGUI_MQTT_INSTALL=true`. It updates the whole stack, like the Update button. It is off by default: with it on, anyone who can publish to the broker can trigger a pull and redeploy.
+- Stacks that DockGUI does not manage get a device too, but never an Install button.
+- If Home Assistant restarts, or DockGUI does, the entities come back by themselves. A stack that is deleted disappears from Home Assistant.
 
 ## Versions and releases
 
@@ -69,13 +102,19 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` starts a mock OIDC provider in a container, the server on port 5080 and the UI on `http://localhost:5173`. Settings and test logins for it are in [dev/dev.env](dev/dev.env). Stacks go to `.dev/stacks`.
+`pnpm dev` starts three helpers in containers (a mock OIDC provider, an image registry on `localhost:5980` and an MQTT broker on `localhost:1884`), the server on port 5080 and the UI on `http://localhost:5173`. Settings and test logins for it are in [dev/dev.env](dev/dev.env). Stacks go to `.dev/stacks`.
 
 ```bash
 pnpm test
 ```
 
 Unit tests cover the pure logic. The integration suite deploys a small real stack on Docker Desktop and removes it again.
+
+The Home Assistant integration has a check of its own, against a real Home Assistant in a container. It is not part of `pnpm test`, because it pulls the Home Assistant image (about 2 GB) and takes a few minutes:
+
+```bash
+pnpm ha-check
+```
 
 To check the container image itself:
 

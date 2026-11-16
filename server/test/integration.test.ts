@@ -394,6 +394,19 @@ describe('over HTTP', () => {
     expect(batch.data[0].text).toMatch(/^tick \d+$/)
   }, 30_000)
 
+  it('asks the registries on request and reports through the stack stream', async () => {
+    await expect(client('').updates.check.mutate({ host: 'local' })).rejects.toSatisfy((e) => code(e) === 'UNAUTHORIZED')
+    const started = Date.now()
+    await client().updates.check.mutate({ host: 'local' }) // returns at once; the result comes with the stream
+    const seen = await events('stacks.watch', { host: 'local' }, (d) => d.some((s) => s.updates.checkedAt >= started))
+    const done = seen.at(-1)
+    expect(done.updates).toMatchObject({ checking: false, everyHours: 0 })
+    const ticker = done.stacks.find((s: any) => s.name === name).services[0]
+    // busybox:stable comes from Docker Hub: current if it could be asked, failed if not, but never "available" by mistake
+    expect(ticker.update).toMatchObject({ image: 'busybox:stable' })
+    expect(['current', 'failed']).toContain(ticker.update.status)
+  }, 60_000)
+
   it('shares live command output with every listener', async () => {
     const listen = () => events('activity.watch', { host: 'local' }, (d) => d.some((e) => e.type === 'end'))
     const [a, b] = await Promise.all([listen(), listen(), sleep(300).then(() => client().stacks.run.mutate({ host: 'local', stack: name, action: 'restart' }))])

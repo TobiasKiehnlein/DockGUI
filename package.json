@@ -9,6 +9,7 @@
     "build": "pnpm --filter dockgui-web build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "ha-check": "pnpm --filter dockgui-server ha-check",
     "hash-password": "node server/src/main.ts hash-password"
   }
 }

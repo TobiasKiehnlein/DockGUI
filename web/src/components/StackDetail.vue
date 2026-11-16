@@ -4,7 +4,7 @@ import { api, HOST, messageOf, type Instance, type Mode, type Service, type Stac
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ago, duration, shellQuote } from '@/lib/text.ts'
-import { host, isBusy, lastCommand, leaveGuards, now, openDrawer } from '@/state.ts'
+import { host, isBusy, lastCommand, leaveGuards, now, openDrawer, updatesFor } from '@/state.ts'
 import EditorPane from './EditorPane.vue'
 import LogPane from './LogPane.vue'
 
@@ -204,6 +204,22 @@ function serviceState(svc: Service): { tone: string; text: string; detail: strin
 }
 const portUrl = (port: number) => `http://${location.hostname}:${port}`
 
+// ---- updates ----
+
+const updates = computed(() => updatesFor(props.stack))
+const short = (digest: string | null) => digest?.replace(/^sha256:/, '').slice(0, 12) ?? 'unknown'
+/** What the last check found for a service, for the tooltip of its image and its badge. */
+function updateNote(svc: Service): string {
+  const u = svc.update
+  if (!u) return ''
+  const when = u.checkedAt ? ago(u.checkedAt, now.value) : ''
+  if (u.status === 'available') return `The registry has a newer image for ${u.image} (${short(u.latest)}). This service runs ${short(u.installed)}. Checked ${when}.`
+  if (u.status === 'current') return `Up to date with ${u.image}. Checked ${when}.`
+  if (u.status === 'failed') return `Could not be checked: ${u.detail}. Tried ${when}.`
+  if (u.status === 'skipped') return `Not checked for updates: ${u.detail}.`
+  return 'Not checked for updates yet.'
+}
+
 /** One line per instance: every swarm task with its node, and the containers of a scaled Compose service. */
 const rows = (svc: Service) => (isSwarm(svc) || svc.instances.length > 1 ? svc.instances : [])
 function instanceState(i: Instance): { tone: string; detail: string } {
@@ -243,6 +259,14 @@ watch(
       <div class="title">
         <h1>{{ stack.name }}</h1>
         <span class="pill" :class="status.tone">{{ status.text }}</span>
+        <span v-if="stack.updating" class="pill warn">Updating…</span>
+        <span
+          v-else-if="updates"
+          class="pill warn"
+          :title="stack.managed ? 'The Update button pulls the new images and redeploys.' : 'DockGUI does not have this stack’s compose file, so it cannot update it. Update it where that file is.'"
+        >
+          {{ updates === 1 ? 'Update available' : `${updates} updates available` }}
+        </span>
         <span v-if="stack.self" class="pill off">This tool</span>
         <span v-else-if="!stack.managed" class="pill off">Not managed by DockGUI</span>
         <template v-if="host.manager && stack.managed">
@@ -290,11 +314,13 @@ watch(
       <article v-for="svc in stack.services" :key="svc.name" class="card svc">
         <div class="svc-top">
           <span class="svc-name">{{ svc.name }}</span>
+          <span v-if="svc.update?.status === 'available'" class="pill warn" :title="updateNote(svc)">Update available</span>
+          <span v-else-if="svc.update?.status === 'failed'" class="pill off" :title="updateNote(svc)">Check failed</span>
           <button class="chip-icon" :disabled="!canExec(svc)" :aria-label="`Open a terminal in ${svc.name}`" :title="execHint(svc)" @click="terminal = svc">
             <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>
           </button>
         </div>
-        <div class="svc-image" :title="svc.image">{{ svc.image || 'Built from source' }}</div>
+        <div class="svc-image" :title="[svc.image, updateNote(svc)].filter(Boolean).join('\n')">{{ svc.image || 'Built from source' }}</div>
         <div class="svc-foot">
           <span class="pill" :class="serviceState(svc).tone">{{ serviceState(svc).text }}</span>
           <span class="dim">{{ serviceState(svc).detail }}</span>

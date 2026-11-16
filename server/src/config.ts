@@ -16,6 +16,14 @@ const env = z.object({
   DOCKGUI_OIDC_GROUP_CLAIM: z.string().default('groups'),
   DOCKGUI_HIDE_LOCAL_LOGIN: flag,
   DOCKGUI_ADMIN_PASSWORD_HASH: z.string().optional(),
+  // How often the registries are asked whether images have changed. 0: only when someone asks.
+  // At most 596: a longer wait does not fit a Node timer, which would then fire at once, without a pause.
+  DOCKGUI_UPDATE_CHECK_HOURS: z.coerce.number().min(0).max(596).default(6),
+  // Setting the broker's address turns MQTT on: mqtt://host:1883, or mqtts:// for TLS.
+  DOCKGUI_MQTT_URL: z.url({ protocol: /^(mqtts?|wss?)$/ }).optional(),
+  DOCKGUI_MQTT_USERNAME: z.string().optional(),
+  DOCKGUI_MQTT_PASSWORD: z.string().optional(),
+  DOCKGUI_MQTT_INSTALL: flag, // let Home Assistant start an update
   DOCKGUI_VERSION: z.string().default('dev'), // not a setting: the image build writes it (see the Dockerfile)
 })
 
@@ -40,6 +48,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       }
     : null
   if (e.DOCKGUI_HIDE_LOCAL_LOGIN && !oidc) fail('DOCKGUI_HIDE_LOCAL_LOGIN needs OIDC to be configured, or nobody could sign in')
+  const mqtt = e.DOCKGUI_MQTT_URL
+    ? { url: e.DOCKGUI_MQTT_URL, username: e.DOCKGUI_MQTT_USERNAME, password: e.DOCKGUI_MQTT_PASSWORD, install: e.DOCKGUI_MQTT_INSTALL }
+    : null
+  if (!mqtt && (e.DOCKGUI_MQTT_INSTALL || e.DOCKGUI_MQTT_USERNAME || e.DOCKGUI_MQTT_PASSWORD)) fail('The DOCKGUI_MQTT_* settings need DOCKGUI_MQTT_URL, the address of the broker')
   return {
     stacksDir: path.resolve(e.DOCKGUI_STACKS_DIR),
     dataDir: path.resolve(e.DOCKGUI_DATA_DIR),
@@ -48,6 +60,8 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     oidc,
     hideLocalLogin: e.DOCKGUI_HIDE_LOCAL_LOGIN,
     adminPasswordHash: e.DOCKGUI_ADMIN_PASSWORD_HASH ?? null,
+    updateCheckHours: e.DOCKGUI_UPDATE_CHECK_HOURS,
+    mqtt,
     version: e.DOCKGUI_VERSION,
   }
 }

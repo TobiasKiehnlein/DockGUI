@@ -111,7 +111,7 @@ services:
   built:
     build: .
 `)
-    expect(d.services).toEqual([{ name: 'web', image: 'nginx:alpine' }, { name: 'built', image: '' }])
+    expect(d.services).toEqual([{ name: 'web', image: 'nginx:alpine', build: false }, { name: 'built', image: '', build: true }])
     expect(d.relativeBinds).toEqual(['./html', '../shared'])
   })
   it('survives a file that is not valid YAML or not a compose file', () => {
@@ -145,6 +145,7 @@ describe('stack model', () => {
     Id: `${project}-${service}-id`,
     Names: [`/${project}-${service}-1`],
     Image: 'nginx',
+    ImageID: 'sha256:img',
     State: state,
     Status: state === 'running' ? 'Up 2 minutes' : 'Exited (0) 1 minute ago',
     Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': service },
@@ -156,7 +157,7 @@ describe('stack model', () => {
     const [s] = buildStacks([dir('a')], [], null)
     expect(s).toMatchObject({ name: 'a', managed: true, status: 'down', running: 0, dir: '/stacks/a' })
     expect(s).toMatchObject({ mode: 'compose', modeSource: 'host', deployedAs: null })
-    expect(s!.services).toEqual([{ name: 'web', image: 'nginx', ports: [], replicas: null, instances: [] }])
+    expect(s!.services).toEqual([{ name: 'web', image: 'nginx', ports: [], replicas: null, update: null, instances: [] }])
   })
 
   it('derives running, partial and stopped from the services', () => {

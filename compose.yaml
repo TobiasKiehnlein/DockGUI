@@ -12,6 +12,9 @@ services:
       # stack with a relative bind mount (./data:/data), because Docker resolves those on the host.
       - /opt/stacks:/opt/stacks
       - data:/data
+      # For update checks on private images: the host's registry logins, read-only. Only plain
+      # `auths` entries are used; logins kept in a credential store cannot be read from in here.
+      # - /root/.docker/config.json:/root/.docker/config.json:ro
     environment:
       DOCKGUI_STACKS_DIR: /opt/stacks
       DOCKGUI_DATA_DIR: /data
@@ -30,6 +33,17 @@ services:
       # Create one with: docker compose run --rm dockgui hash-password
       # DOCKGUI_ADMIN_PASSWORD_HASH: ""
       # DOCKGUI_HIDE_LOCAL_LOGIN: "true"
+
+      # How often the registries are asked whether images have changed, in hours. 0: only on "Check now".
+      # DOCKGUI_UPDATE_CHECK_HOURS: "6"
+
+      # Setting the broker's address tells Home Assistant about updates over MQTT (auto-discovery).
+      # DOCKGUI_MQTT_URL: mqtt://mosquitto:1883
+      # DOCKGUI_MQTT_USERNAME: ""
+      # DOCKGUI_MQTT_PASSWORD: ""
+      # Lets the Install button in Home Assistant pull and redeploy a stack. Off by default, because
+      # then anyone who can publish to the broker can do the same.
+      # DOCKGUI_MQTT_INSTALL: "true"
 
 volumes:
   data:

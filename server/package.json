@@ -8,10 +8,12 @@
   "scripts": {
     "dev": "DOCKER_CONTEXT=desktop-linux node --env-file=../dev/dev.env --watch src/main.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ha-check": "node test/ha-check/check.ts"
   },
   "dependencies": {
     "@trpc/server": "^11.28.0",
+    "mqtt": "^5.16.1",
     "openid-client": "^6.8.9",
     "ws": "^8.23.0",
     "yaml": "^2.9.1",

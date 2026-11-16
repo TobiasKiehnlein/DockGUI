@@ -1,5 +1,6 @@
 // Runs once before the tests: give them their own Docker config, refuse anything but local
-// Docker Desktop, and make sure the mock identity provider from dev/compose.yaml is up.
+// Docker Desktop, and make sure the helpers from dev/compose.yaml are up: the mock identity
+// provider, the image registry and the MQTT broker.
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -12,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
  * registry logins nor hand them to a swarm with `--with-registry-auth`. The contexts and the
  * CLI plugins (compose) are the developer's own.
  */
-function isolateDockerConfig(dir: string) {
+export function isolateDockerConfig(dir: string) {
   const real = process.env.DOCKER_CONFIG && process.env.DOCKER_CONFIG !== dir ? process.env.DOCKER_CONFIG : path.join(os.homedir(), '.docker')
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ cliPluginsExtraDirs: [path.join(real, 'cli-plugins')] }, null, 2))
@@ -36,15 +37,16 @@ export default async function setup() {
 
   const file = path.resolve(import.meta.dirname, '../../dev/compose.yaml')
   const wasRunning = docker('compose', '-f', file, 'ps', '-q', '--status', 'running') !== ''
-  if (!wasRunning) docker('compose', '-f', file, 'up', '-d', '--wait')
+  docker('compose', '-f', file, 'up', '-d', '--wait') // starts what is missing, leaves the rest alone
+  const up = (url: string) => fetch(url).then((r) => r.ok, () => false)
   for (let i = 0; ; i++) {
-    if (await fetch('http://localhost:9980/isalive').then((r) => r.ok, () => false)) break
-    if (i > 60) throw new Error('The mock identity provider did not come up on http://localhost:9980')
+    if ((await up('http://localhost:9980/isalive')) && (await up('http://localhost:5980/v2/'))) break
+    if (i > 60) throw new Error('The helpers from dev/compose.yaml did not come up (identity provider on 9980, registry on 5980)')
     await sleep(500)
   }
 
-  // Leave it running if it was already there (the dev server uses it too).
+  // Leave them running if they were already there (the dev server uses them too).
   return () => {
-    if (!wasRunning) docker('compose', '-f', file, 'down')
+    if (!wasRunning) docker('compose', '-f', file, 'down', '--volumes') // the registry and the broker each leave an anonymous volume otherwise
   }
 }
