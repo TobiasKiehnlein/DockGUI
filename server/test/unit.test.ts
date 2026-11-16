@@ -15,8 +15,8 @@ describe('.env parsing', () => {
 })
 
 describe('command building', () => {
-  const managed = { name: 'paperless', dir: '/opt/stacks/paperless', managed: true }
-  const external = { name: 'uptime-kuma', dir: '/srv/kuma', managed: false }
+  const managed = { name: 'paperless', dir: '/opt/stacks/paperless', managed: true, mode: 'compose' as const }
+  const external = { name: 'uptime-kuma', dir: '/srv/kuma', managed: false, mode: 'compose' as const }
   const argv = (action: Parameters<typeof steps>[0], t = managed) => steps(action, t).map((s) => s.argv.join(' '))
 
   it('maps each button to the documented compose commands, run in the stack folder', () => {
@@ -97,9 +97,10 @@ services:
     expect(d.relativeBinds).toEqual(['./html', '../shared'])
   })
   it('survives a file that is not valid YAML or not a compose file', () => {
-    expect(declared('services: [: nope')).toEqual({ services: [], relativeBinds: [] })
-    expect(declared('just a string')).toEqual({ services: [], relativeBinds: [] })
-    expect(declared('')).toEqual({ services: [], relativeBinds: [] })
+    const nothing = { services: [], relativeBinds: [], signals: { swarm: [], compose: [] } }
+    expect(declared('services: [: nope')).toEqual(nothing)
+    expect(declared('just a string')).toEqual(nothing)
+    expect(declared('')).toEqual(nothing)
   })
 })
 
@@ -121,7 +122,7 @@ describe('host path mapping', () => {
 })
 
 describe('stack model', () => {
-  const dir = (name: string, compose = 'services:\n  web:\n    image: nginx\n'): StackDir => ({ name, dir: `/stacks/${name}`, composeFile: 'compose.yaml', version: 'v1', compose })
+  const dir = (name: string, compose = 'services:\n  web:\n    image: nginx\n'): StackDir => ({ name, dir: `/stacks/${name}`, composeFile: 'compose.yaml', version: 'v1', compose, marker: null })
   const container = (project: string, service: string, state = 'running', extra: Partial<Container> = {}): Container => ({
     Id: `${project}-${service}-id`,
     Names: [`/${project}-${service}-1`],
@@ -136,7 +137,8 @@ describe('stack model', () => {
   it('reports a folder with no containers as down, with its declared services', () => {
     const [s] = buildStacks([dir('a')], [], null)
     expect(s).toMatchObject({ name: 'a', managed: true, status: 'down', running: 0, dir: '/stacks/a' })
-    expect(s!.services).toEqual([{ name: 'web', image: 'nginx', instances: [] }])
+    expect(s).toMatchObject({ mode: 'compose', modeSource: 'host', deployedAs: null })
+    expect(s!.services).toEqual([{ name: 'web', image: 'nginx', ports: [], replicas: null, instances: [] }])
   })
 
   it('derives running, partial and stopped from the services', () => {
@@ -156,7 +158,8 @@ describe('stack model', () => {
     const [s] = buildStacks([dir('a')], cs, null)
     expect(s!.services).toHaveLength(1)
     expect(s!.services[0]!.instances.map((i) => i.name)).toEqual(['a-web-1', 'a-web-2'])
-    expect(s!.services[0]!.instances[0]!.ports).toEqual([8080])
+    expect(s!.services[0]!.ports).toEqual([8080])
+    expect(s!.services[0]!.instances[0]).toMatchObject({ id: '1', container: '1', node: null, since: null })
   })
 
   it('lists projects without a folder as external, after the managed ones', () => {
@@ -180,7 +183,7 @@ describe('stack model', () => {
 
   it('accepts the nulls Docker sends instead of empty lists', () => {
     const [s] = buildStacks([dir('a')], [container('a', 'web', 'exited', { Ports: null })], null)
-    expect(s!.services[0]!.instances[0]!.ports).toEqual([])
+    expect(s!.services[0]!.ports).toEqual([])
   })
 
   it('marks its own stack, and matches host-side folders when the path differs', () => {

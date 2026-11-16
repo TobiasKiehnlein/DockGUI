@@ -5,7 +5,12 @@ import { EventEmitter } from 'node:events'
 import type { ActivityEvent, Command } from '../schema.ts'
 import type { Step } from './commands.ts'
 
-export type Meta = { stack: string | null; user: string; envNames?: string[] }
+export type Meta = {
+  stack: string | null
+  user: string
+  envNames?: string[]
+  env?: Record<string, string> // given to steps that ask for it with `exportEnv`; never recorded
+}
 export type Runner = ReturnType<typeof createRunner>
 
 const MAX_OUTPUT = 200_000 // characters kept per command
@@ -48,8 +53,10 @@ export function createRunner(keep = 200) {
         resolve(command)
       }
 
-      const child = spawn(step.argv[0]!, step.argv.slice(1), { cwd: step.cwd, stdio: ['ignore', 'pipe', 'pipe'] })
-      child.stdout.setEncoding('utf8').on('data', output)
+      const env = step.exportEnv ? { ...process.env, ...meta.env } : process.env
+      const child = spawn(step.argv[0]!, step.argv.slice(1), { cwd: step.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+      if (step.quiet) child.stdout.resume()
+      else child.stdout.setEncoding('utf8').on('data', output)
       child.stderr.setEncoding('utf8').on('data', output)
       child.on('error', (e) => {
         output(`${e.message}\n`)

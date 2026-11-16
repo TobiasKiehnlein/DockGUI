@@ -10,8 +10,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 const props = defineProps<{ service: Service }>()
 defineEmits<{ close: [] }>()
 
-const running = props.service.instances.filter((i) => i.state === 'running')
-const container = ref(running[0]!.id)
+// Only containers on this host can be reached; a swarm task on another node has none here.
+const running = props.service.instances.filter((i) => i.state === 'running' && i.container)
+const container = ref(running[0]!.container!)
 const screen = ref<HTMLElement>()
 let cleanup = () => {}
 
@@ -63,7 +64,7 @@ onBeforeUnmount(() => cleanup())
         <DialogTitle class="flex flex-wrap items-center gap-3 text-[15px] font-medium">
           Terminal in {{ service.name }}
           <select v-if="running.length > 1" v-model="container" class="textbox h-8! w-auto! font-mono text-[12.5px]" aria-label="Instance">
-            <option v-for="i in running" :key="i.id" :value="i.id">{{ i.name }}</option>
+            <option v-for="i in running" :key="i.id" :value="i.container">{{ i.name }}</option>
           </select>
           <code v-else class="dim font-mono text-[12.5px] font-normal">{{ running[0]!.name }}</code>
         </DialogTitle>

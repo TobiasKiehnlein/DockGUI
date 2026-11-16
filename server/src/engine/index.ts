@@ -6,12 +6,12 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { LogLine, Stack, StackFiles, Validation } from '../schema.ts'
-import { envNames, parseValidation, steps, type Action } from './commands.ts'
+import type { LogLine, Mode, Snapshot, Stack, StackFiles, Validation } from '../schema.ts'
+import { envNames, exportedEnv, parseValidation, scaleStep, steps, type Action, type Step, type Target } from './commands.ts'
 import { createDocker } from './docker.ts'
 import * as files from './files.ts'
-import { buildStacks, mapToHost, type Container, type Self, type StackDir } from './model.ts'
-import { createRunner } from './runner.ts'
+import { buildStacks, mapToHost, NAMESPACE, type Container, type Self, type StackDir, type Swarm } from './model.ts'
+import { createRunner, type Meta } from './runner.ts'
 
 export class EngineError extends Error {
   code: 'NOT_FOUND' | 'BAD_REQUEST' | 'CONFLICT'
@@ -27,7 +27,8 @@ export type Engine = Awaited<ReturnType<typeof createEngine>>
 const SHELL = ['/bin/sh', '-c', 'command -v bash >/dev/null 2>&1 && exec bash; exec sh']
 const byTime = (a: LogLine, b: LogLine) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)
 
-export async function createEngine(opts: { stacksDir: string }) {
+/** `dockerTimeoutMs` is how long one Docker API read may take before it is given up on. */
+export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: number }) {
   const stacksDir = path.resolve(opts.stacksDir)
   await fs.mkdir(stacksDir, { recursive: true })
   const runner = createRunner()
@@ -41,7 +42,7 @@ export async function createEngine(opts: { stacksDir: string }) {
   if (context.exitCode !== 0) throw new Error(`Could not ask the docker CLI for its endpoint: ${endpoint}`)
   if (!endpoint.startsWith('unix://'))
     throw new Error(`DockGUI manages the host it runs on, but the docker CLI points at ${endpoint}. Refusing to start.`)
-  const docker = createDocker(endpoint.slice('unix://'.length))
+  const docker = createDocker(endpoint.slice('unix://'.length), opts.dockerTimeoutMs)
 
   const self = await detectSelf()
   async function detectSelf(): Promise<Self | null> {
@@ -54,24 +55,50 @@ export async function createEngine(opts: { stacksDir: string }) {
 
   // ---- live state ----
 
-  const emitter = new EventEmitter<{ stacks: [Stack[]] }>()
+  const emitter = new EventEmitter<{ stacks: [Snapshot] }>()
   emitter.setMaxListeners(0)
   const cache = new Map<string, StackDir>()
   let containers: Container[] = []
-  let snapshot: Stack[] = []
+  let swarm: Swarm | null = null // set while this host is a swarm manager
+  let nodeId = ''
+  let problem: string | null = null
+  let snapshot: Snapshot = { manager: false, problem: null, stacks: [] }
   let snapshotJson = ''
   let refreshing: Promise<unknown> = Promise.resolve()
 
+  /** What the swarm runs, or null if this host is not a manager (a worker counts as a plain host). */
+  async function readSwarm(): Promise<Swarm | null> {
+    let services
+    try {
+      services = await docker.services()
+    } catch (e) {
+      if ((e as { status?: number }).status !== 503) throw e
+      nodeId = ''
+      return null
+    }
+    nodeId ||= await docker.nodeId()
+    const [tasks, nodes] = await Promise.all([docker.tasks(), docker.nodes()])
+    return { nodeId, services, tasks, nodes }
+  }
+
   /** Re-read the disk (and Docker) and tell watchers if anything changed. Runs one at a time. */
-  function refresh(askDocker = true): Promise<Stack[]> {
+  function refresh(askDocker = true): Promise<Snapshot> {
     const next = refreshing.then(async () => {
-      if (askDocker) containers = await docker.containers()
-      const stacks = buildStacks(await files.scan(stacksDir, cache), containers, self)
-      const json = JSON.stringify(stacks)
+      if (askDocker) {
+        try {
+          ;[containers, swarm] = await Promise.all([docker.containers(), readSwarm()])
+          problem = null
+        } catch (e) {
+          // Keep listing the stacks with what was last known, rather than freezing with the daemon.
+          problem = `Docker is not answering, so the status shown may be out of date. (${(e as Error).message})`
+        }
+      }
+      const fresh: Snapshot = { manager: !!swarm, problem, stacks: buildStacks(await files.scan(stacksDir, cache), containers, self, swarm) }
+      const json = JSON.stringify(fresh)
       if (json !== snapshotJson) {
-        snapshot = stacks
+        snapshot = fresh
         snapshotJson = json
-        emitter.emit('stacks', stacks)
+        emitter.emit('stacks', fresh)
       }
       return snapshot
     })
@@ -97,17 +124,18 @@ export async function createEngine(opts: { stacksDir: string }) {
   })()
 
   // ponytail: while a browser is watching, poll the stack folders every 2 s (a few stat calls per
-  // stack) and re-list containers every 10 s to keep "Up 5 minutes" fresh. Switch to fs.watch if
-  // the stat load ever matters; polling was chosen because it also works on network and VM mounts.
+  // stack) and re-list Docker every 10 s to keep "Up 5 minutes" fresh and to see swarm tasks change
+  // on other nodes, which send no events here. Switch to fs.watch if the stat load ever matters;
+  // polling was chosen because it also works on network and VM mounts.
   let watchers = 0
   let poll: NodeJS.Timeout | undefined
   let tick = 0
-  async function* watch(signal: AbortSignal): AsyncGenerator<Stack[]> {
+  async function* watch(signal: AbortSignal): AsyncGenerator<Snapshot> {
     if (watchers++ === 0) poll = setInterval(() => refresh(++tick % 5 === 0).catch(() => {}), 2000)
     try {
       const changes = on(emitter, 'stacks', { signal })
       yield await refresh()
-      for await (const [stacks] of changes) yield stacks
+      for await (const [next] of changes) yield next
     } catch (e) {
       if (!signal.aborted) throw e
     } finally {
@@ -116,7 +144,7 @@ export async function createEngine(opts: { stacksDir: string }) {
   }
 
   async function find(name: string): Promise<Stack> {
-    const stack = (await refresh()).find((s) => s.name === name)
+    const stack = (await refresh()).stacks.find((s) => s.name === name)
     if (!stack) throw new EngineError('NOT_FOUND', `There is no stack called "${name}"`)
     return stack
   }
@@ -125,17 +153,33 @@ export async function createEngine(opts: { stacksDir: string }) {
     if (!stack.managed || !stack.dir) throw new EngineError('BAD_REQUEST', `"${name}" is not managed by DockGUI, so it cannot be edited`)
     return stack as Stack & { dir: string }
   }
-  const metaFor = async (stack: Stack, user: string) => ({
-    stack: stack.name,
-    user,
-    envNames: stack.managed ? envNames((await files.read(stacksDir, stack.name)).env) : [],
+  /** Who runs a command, and the stack's `.env`: names for the record, values only for steps that export them. */
+  async function metaFor(stack: Stack, user: string): Promise<Meta> {
+    const env = stack.managed ? (await files.read(stacksDir, stack.name)).env : ''
+    return { stack: stack.name, user, envNames: envNames(env), env: exportedEnv(env) }
+  }
+  const targetOf = (stack: Stack, mode: Mode = stack.mode): Target => ({
+    name: stack.name,
+    dir: stack.dir,
+    managed: stack.managed,
+    mode,
+    composeFile: stack.composeFile,
+    services: stack.services.filter((s) => s.instances.some((i) => i.node) || s.replicas !== null).map((s) => s.name),
   })
-  const instancesOf = (stack: Stack) => stack.services.flatMap((s) => s.instances.map((i) => ({ ...i, service: s.name })))
+  /** Queue commands behind whatever the stack is doing, and refresh when they are through. */
+  const queue = (stack: string, plan: Step[], meta: Meta) =>
+    void runner
+      .enqueue(stack, () => runner.execAll(plan, meta))
+      .catch(() => {})
+      .then(() => refresh().catch(() => {}))
 
   // ---- files ----
 
-  async function create(name: string): Promise<void> {
-    await files.create(stacksDir, name).catch((e) => {
+  /** On a swarm manager a new stack is a swarm stack unless told otherwise. */
+  async function create(name: string, mode?: Mode): Promise<void> {
+    const { manager } = await refresh()
+    if (mode === 'swarm' && !manager) throw new EngineError('BAD_REQUEST', 'This host is not a swarm manager, so every stack is deployed with Compose')
+    await files.create(stacksDir, name, manager ? (mode ?? 'swarm') : null).catch((e) => {
       throw e.code === 'EEXIST' ? new EngineError('CONFLICT', `A folder called "${name}" already exists`) : e
     })
     await refresh(false)
@@ -144,7 +188,7 @@ export async function createEngine(opts: { stacksDir: string }) {
   async function validate(name: string, user: string): Promise<Validation> {
     const stack = await findManaged(name)
     // Read-only, so it does not wait in the stack's queue.
-    const result = await runner.exec(steps('validate', stack)[0]!, await metaFor(stack, user))
+    const result = await runner.exec(steps('validate', targetOf(stack))[0]!, await metaFor(stack, user))
     return parseValidation(result.exitCode!, result.output)
   }
 
@@ -155,29 +199,65 @@ export async function createEngine(opts: { stacksDir: string }) {
     return { files: written, validation: await validate(name, user) }
   }
 
+  // ---- deploy mode ----
+
+  /**
+   * Choose how a stack is deployed, or confirm a guess. Only on a swarm manager, and only while
+   * nothing of the stack is running.
+   */
+  async function setMode(name: string, mode: Mode, user: string): Promise<void> {
+    const stack = await findManaged(name)
+    if (!snapshot.manager) throw new EngineError('BAD_REQUEST', 'This host is not a swarm manager, so every stack is deployed with Compose')
+    if (stack.self) throw new EngineError('BAD_REQUEST', 'DockGUI cannot do this to its own stack. Use the docker CLI on the host.')
+    if (mode !== stack.mode || (stack.deployedAs && stack.deployedAs !== mode)) {
+      if (stack.status === 'running' || stack.status === 'partial')
+        throw new EngineError('CONFLICT', 'Stop the stack before changing how it is deployed')
+      if (stack.deployedAs === 'compose') {
+        // Stopped Compose containers are still there. Remove them, as a person switching by hand would.
+        const down = steps('delete', targetOf(stack, 'compose'))
+        const result = await runner.enqueue(name, async () => runner.execAll(down, await metaFor(stack, user)))
+        if (result?.exitCode !== 0) throw new EngineError('CONFLICT', 'The stopped containers could not be removed. The command is in the activity list.')
+      }
+    }
+    await files.writeMarker(stacksDir, name, mode)
+    await refresh()
+  }
+
   // ---- actions ----
 
   /** Queue an action and return at once; progress is in the activity stream. */
   async function act(name: string, action: Exclude<Action, 'validate'>, user: string): Promise<void> {
     const stack = await find(name)
     if (stack.self) throw new EngineError('BAD_REQUEST', 'DockGUI cannot do this to its own stack. Use the docker CLI on the host.')
-    let plan = steps(action, stack)
+    const deploying = action === 'deploy' || action === 'update'
+    if (deploying && stack.deployedAs && stack.deployedAs !== stack.mode)
+      throw new EngineError('CONFLICT', `Docker is running this as a ${stack.deployedAs} stack. Stop it before deploying it as ${stack.mode}.`)
+    // Deploys use the chosen mode. Everything else acts on what is actually running.
+    let plan: Step[]
+    try {
+      plan = steps(action, targetOf(stack, deploying ? stack.mode : (stack.deployedAs ?? stack.mode)))
+    } catch (e) {
+      throw new EngineError('BAD_REQUEST', (e as Error).message)
+    }
     if (action === 'delete') {
       // Nothing deployed means nothing to take down, and a broken compose file must not block deleting.
       if (stack.status === 'down') plan = []
       plan.push({ argv: ['rm', '-r', stack.dir!], cwd: stacksDir })
     }
-    const meta = await metaFor(stack, user)
-    void runner
-      .enqueue(name, () => runner.execAll(plan, meta))
-      .catch(() => {})
-      .then(() => refresh().catch(() => {}))
+    queue(name, plan, await metaFor(stack, user))
   }
 
   /** Save, validate, and deploy only if the file is valid. */
   async function deploy(name: string, next: { compose: string; env: string }, user: string) {
     const saved = await save(name, next, user)
-    if (saved.validation.ok) await act(name, 'deploy', user)
+    if (!saved.validation.ok) return saved
+    // Deploying settles a guessed mode: from here on it is the user's choice.
+    const stack = await find(name)
+    if (snapshot.manager && stack.modeSource !== 'marker') {
+      await files.writeMarker(stacksDir, name, stack.mode)
+      await refresh(false)
+    }
+    await act(name, 'deploy', user)
     return saved
   }
 
@@ -187,7 +267,35 @@ export async function createEngine(opts: { stacksDir: string }) {
     await act(name, 'delete', user)
   }
 
+  /** Change how many replicas a swarm service runs. The next deploy applies the compose file again. */
+  async function scale(name: string, service: string, replicas: number, user: string): Promise<void> {
+    const stack = await findManaged(name) // an external stack is read-only apart from restart
+    if (stack.self) throw new EngineError('BAD_REQUEST', 'DockGUI cannot do this to its own stack. Use the docker CLI on the host.')
+    if (stack.services.find((s) => s.name === service)?.replicas == null)
+      throw new EngineError('BAD_REQUEST', `"${service}" is not a replicated swarm service that is running, so it cannot be scaled`)
+    queue(name, [scaleStep(targetOf(stack, 'swarm'), service, replicas)], await metaFor(stack, user))
+  }
+
   // ---- logs ----
+
+  /**
+   * The containers on this host whose logs belong to a stack: those of its current instances, plus
+   * the ones swarm keeps from earlier tasks, so the history does not end at the last restart.
+   */
+  // ponytail: tasks on other swarm nodes have no container here, so their logs are not shown.
+  // That needs the agent (or the service-logs API), like the terminal does.
+  function logSources(stack: Stack) {
+    const current = stack.services.flatMap((s) => s.instances.filter((i) => i.container).map((i) => ({ id: i.container!, name: i.name, service: s.name, state: i.state })))
+    const known = new Set(current.map((c) => c.id))
+    const earlier = containers
+      .filter((c) => c.Labels?.[NAMESPACE] === stack.name && !known.has(c.Id))
+      .map((c) => {
+        // "stack_web.1.<task id>" → service "web", name "web.1"
+        const task = (c.Labels?.['com.docker.swarm.task.name'] ?? '').replace(`${stack.name}_`, '').replace(/\.[^.]+$/, '')
+        return { id: c.Id, name: task, service: task.replace(/\.[^.]+$/, ''), state: c.State }
+      })
+    return [...current, ...earlier]
+  }
 
   /**
    * The newest `limit` lines across the stack's containers, older than `before` if given.
@@ -202,15 +310,15 @@ export async function createEngine(opts: { stacksDir: string }) {
     const tail = (before ? (opts.loaded ?? 0) : 0) + limit + 1
     let more = false
     const perContainer = await Promise.all(
-      instancesOf(stack).map(async (i) => {
+      logSources(stack).map(async (c) => {
         const lines: LogLine[] = []
         let received = 0
         try {
-          for await (const l of docker.logs(i.id, { tail })) {
+          for await (const l of docker.logs(c.id, { tail })) {
             received++
-            if (!before || l.ts < before) lines.push({ ...l, service: i.service, instance: i.name })
+            if (!before || l.ts < before) lines.push({ ...l, service: c.service, instance: c.name })
           }
-        } catch {} // the container went away; show what the others have
+        } catch {} // the container went away or Docker gave no answer; show what the others have
         if (received >= tail) more = true // the window was full, so there may be older lines
         return lines
       }),
@@ -227,24 +335,24 @@ export async function createEngine(opts: { stacksDir: string }) {
     const seen = new Set<string>()
 
     const attach = () => {
-      const stack = snapshot.find((s) => s.name === name)
-      for (const i of stack ? instancesOf(stack) : []) {
+      const stack = snapshot.stacks.find((s) => s.name === name)
+      for (const c of stack ? logSources(stack) : []) {
         // A stopped container is read once (for lines written just before it stopped), then left alone.
-        if (reading.has(i.id) || (seen.has(i.id) && i.state !== 'running')) continue
-        reading.add(i.id)
-        seen.add(i.id)
+        if (reading.has(c.id) || (seen.has(c.id) && c.state !== 'running')) continue
+        reading.add(c.id)
+        seen.add(c.id)
         void (async () => {
-          const from = newest.get(i.id) ?? since
+          const from = newest.get(c.id) ?? since
           try {
-            for await (const l of docker.logs(i.id, { follow: true, since: from ?? undefined, signal })) {
+            for await (const l of docker.logs(c.id, { follow: true, since: from ?? undefined, signal })) {
               if (from && l.ts <= from) continue
-              newest.set(i.id, l.ts)
-              pending.push({ ...l, service: i.service, instance: i.name })
+              newest.set(c.id, l.ts)
+              pending.push({ ...l, service: c.service, instance: c.name })
             }
           } catch {}
           // The stream ends when the container stops. Look again shortly, in case it restarted.
           await sleep(1000, undefined, { signal }).catch(() => {})
-          reading.delete(i.id)
+          reading.delete(c.id)
           if (!signal.aborted) attach()
         })()
       }
@@ -267,9 +375,10 @@ export async function createEngine(opts: { stacksDir: string }) {
 
   // ---- exec ----
 
+  /** A shell in a container of a stack. Only containers on this host: a task on another node has none here. */
   async function exec(containerId: string, size: { cols: number; rows: number }) {
-    const known = (await refresh()).some((s) => instancesOf(s).some((i) => i.id === containerId))
-    if (!known) throw new EngineError('NOT_FOUND', 'That container does not belong to a stack')
+    const known = (await refresh()).stacks.some((s) => s.services.some((v) => v.instances.some((i) => i.container === containerId)))
+    if (!known) throw new EngineError('NOT_FOUND', 'That container does not belong to a stack on this host')
     return docker.exec(containerId, SHELL, size)
   }
 
@@ -277,15 +386,22 @@ export async function createEngine(opts: { stacksDir: string }) {
 
   return {
     stacksDir,
-    stacks: () => refresh(),
+    stacks: async () => (await refresh()).stacks,
+    /** Whether this host is a swarm manager, and whether Docker is answering. */
+    host: async () => {
+      const { manager, problem } = await refresh()
+      return { manager, problem }
+    },
     watch,
     files: async (name: string) => (await findManaged(name), files.read(stacksDir, name)),
     create,
     save,
     validate,
+    setMode,
     deploy,
     act,
     remove,
+    scale,
     logHistory,
     followLogs,
     exec,

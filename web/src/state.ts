@@ -42,6 +42,8 @@ export const stackPath = (name: string) => `/stack/${encodeURIComponent(name)}`
 // ---- live data ----
 
 export const stacks = ref<Stack[] | null>(null) // null until the first snapshot
+/** What this host can do: on a swarm manager a stack is deployed with compose or as a swarm stack. */
+export const host = ref({ manager: false, problem: null as string | null })
 export const commands = ref<Command[]>([])
 export const reconnecting = ref(false)
 export const now = ref(Date.now()) // ticks, so "2 minutes ago" and running timers stay current
@@ -65,7 +67,10 @@ function connect() {
     api.stacks.watch.subscribe(
       { host: HOST },
       {
-        onData: (s) => (stacks.value = s),
+        onData(snapshot) {
+          stacks.value = snapshot.stacks
+          host.value = { manager: snapshot.manager, problem: snapshot.problem }
+        },
         onConnectionStateChange: (s) => (reconnecting.value = s.state === 'connecting' && !!s.error),
       },
     ),

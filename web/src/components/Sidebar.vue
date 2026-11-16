@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { LogOut } from '@lucide/vue'
 import { computed, ref } from 'vue'
-import { api, HOST, messageOf, type Stack } from '@/api.ts'
+import { api, HOST, messageOf, type Mode, type Stack } from '@/api.ts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { auth, go, loadAuth, reconnecting, selectedName, stackPath, stacks } from '@/state.ts'
+import { auth, go, host, loadAuth, reconnecting, selectedName, stackPath, stacks } from '@/state.ts'
 
 const filter = ref('')
 const matching = (managed: boolean) =>
@@ -23,10 +23,11 @@ const creating = ref(false)
 const name = ref('')
 const error = ref('')
 const NAME = '[a-z0-9][a-z0-9_\\-]*'
+const mode = ref<Mode>('swarm') // only asked on a swarm manager, where swarm is the default
 async function create() {
   error.value = ''
   try {
-    await api.stacks.create.mutate({ host: HOST, name: name.value })
+    await api.stacks.create.mutate({ host: HOST, name: name.value, mode: host.value.manager ? mode.value : undefined })
     creating.value = false
     go(stackPath(name.value))
     name.value = ''
@@ -66,6 +67,7 @@ const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial'
     </ul>
 
     <div v-if="reconnecting" class="pill warn self-start">Reconnecting…</div>
+    <div v-else-if="host.problem" class="pill warn self-start" :title="host.problem">Docker is not answering</div>
     <div class="card user">
       <span class="avatar">{{ user.name.slice(0, 1).toUpperCase() }}</span>
       <span class="min-w-0 flex-1 truncate">{{ user.name }}<small>{{ user.via === 'oidc' ? 'Single sign-on' : 'Local admin' }}</small></span>
@@ -80,6 +82,14 @@ const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial'
             <DialogDescription class="dim">Creates a folder with a starter compose file. The name is also the Compose project name and cannot be changed later.</DialogDescription>
           </DialogHeader>
           <input v-model="name" class="textbox font-mono" placeholder="my-stack" aria-label="Stack name" required autofocus :pattern="NAME" maxlength="63" title="Lowercase letters, digits, - and _, starting with a letter or digit" autocapitalize="off" spellcheck="false" />
+          <div v-if="host.manager" class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]">
+            <span class="dim">Deploy as</span>
+            <span class="seg" role="group" aria-label="Deploy as">
+              <button type="button" :aria-pressed="mode === 'swarm'" @click="mode = 'swarm'">Swarm stack</button>
+              <button type="button" :aria-pressed="mode === 'compose'" @click="mode = 'compose'">Compose project</button>
+            </span>
+            <span class="dim basis-full">This host is a swarm manager. You can change this later while the stack is down.</span>
+          </div>
           <p v-if="error" class="m-0 text-[13px] text-err" role="alert">{{ error }}</p>
           <DialogFooter>
             <Button type="button" variant="outline" @click="creating = false">Cancel</Button>

@@ -3,7 +3,7 @@
 import http from 'node:http'
 import type { Duplex } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
-import type { Container, Mount } from './model.ts'
+import type { Container, Mount, SwarmNode, SwarmService, SwarmTask } from './model.ts'
 
 export type RawLine = { ts: string; text: string; err: boolean }
 export type DockerClient = ReturnType<typeof createDocker>
@@ -63,21 +63,44 @@ async function failure(res: http.IncomingMessage): Promise<Error> {
   return Object.assign(new Error(message || `Docker answered ${res.statusCode}`), { status: res.statusCode })
 }
 
-export function createDocker(socketPath: string) {
+/**
+ * `timeoutMs` bounds every wait for the daemon to start answering, and the whole of every
+ * non-streaming read. Without it one container the daemon is stuck on (an inspect that never
+ * returns, as seen with a container looping in "Restarting") would hang its caller for good.
+ */
+export function createDocker(socketPath: string, timeoutMs = 10_000) {
+  const late = (method: string, path: string) =>
+    new Error(`Docker did not answer ${method} ${path.split('?')[0]} within ${timeoutMs / 1000} s`)
+
+  /** Resolves when the response starts. Streams (events, logs) are then left open for as long as they run. */
   function request(method: string, path: string, opts: { body?: unknown; signal?: AbortSignal } = {}) {
     return new Promise<http.IncomingMessage>((resolve, reject) => {
       const payload = opts.body === undefined ? undefined : JSON.stringify(opts.body)
       const headers = payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}
       const req = http.request({ socketPath, method, path, headers, signal: opts.signal })
-      req.on('response', (res) => (res.statusCode! < 400 ? resolve(res) : failure(res).then(reject, reject)))
-      req.on('error', reject)
+      const silence = setTimeout(() => req.destroy(late(method, path)), timeoutMs)
+      req.on('response', (res) => {
+        clearTimeout(silence)
+        if (res.statusCode! < 400) resolve(res)
+        else failure(res).then(reject, reject)
+      })
+      req.on('error', (e) => {
+        clearTimeout(silence)
+        reject(e)
+      })
       req.end(payload)
     })
   }
 
+  /** A whole answer, headers and body, inside the time limit. */
   async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const out = await text(await request(method, path, { body }))
-    return (out ? JSON.parse(out) : undefined) as T
+    const deadline = AbortSignal.timeout(timeoutMs)
+    try {
+      const out = await text(await request(method, path, { body, signal: deadline }))
+      return (out ? JSON.parse(out) : undefined) as T
+    } catch (e) {
+      throw deadline.aborted ? late(method, path) : e
+    }
   }
 
   const inspect = (id: string) =>
@@ -87,11 +110,18 @@ export function createDocker(socketPath: string) {
     containers: () => json<Container[]>('GET', '/containers/json?all=true'),
     inspect,
 
-    /** Calls `onChange` whenever a container changes state. Resolves when the daemon closes the stream. */
+    /** The local node's ID in the swarm, or '' if it is not in one. */
+    nodeId: async () => (await json<{ Swarm?: { NodeID?: string } }>('GET', '/info')).Swarm?.NodeID ?? '',
+    // These three answer only on a swarm manager; anywhere else Docker replies 503.
+    services: () => json<SwarmService[]>('GET', '/services'),
+    tasks: () => json<SwarmTask[]>('GET', '/tasks'),
+    nodes: () => json<SwarmNode[]>('GET', '/nodes'),
+
+    /** Calls `onChange` whenever a container, service or node changes. Resolves when the daemon closes the stream. */
     async events(onChange: () => void, signal: AbortSignal): Promise<void> {
       const filters = JSON.stringify({
-        type: ['container'],
-        event: ['create', 'start', 'die', 'stop', 'kill', 'restart', 'pause', 'unpause', 'destroy', 'rename', 'health_status', 'oom'],
+        type: ['container', 'service', 'node'],
+        event: ['create', 'start', 'die', 'stop', 'kill', 'restart', 'pause', 'unpause', 'destroy', 'rename', 'health_status', 'oom', 'update', 'remove'],
       })
       const res = await request('GET', `/events?filters=${encodeURIComponent(filters)}`, { signal })
       for await (const _ of res) onChange()
@@ -130,12 +160,20 @@ export function createDocker(socketPath: string) {
           path: `/exec/${Id}/start`,
           headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), Connection: 'Upgrade', Upgrade: 'tcp' },
         })
+        const silence = setTimeout(() => req.destroy(late('POST', '/exec/start')), timeoutMs)
         req.on('upgrade', (_res, socket, head) => {
+          clearTimeout(silence)
           if (head.length) socket.unshift(head)
           resolve(socket)
         })
-        req.on('response', (res) => failure(res).then(reject, reject))
-        req.on('error', reject)
+        req.on('response', (res) => {
+          clearTimeout(silence)
+          failure(res).then(reject, reject)
+        })
+        req.on('error', (e) => {
+          clearTimeout(silence)
+          reject(e)
+        })
         req.end(payload)
       })
       const resize = (cols: number, rows: number) => json('POST', `/exec/${Id}/resize?h=${rows}&w=${cols}`).catch(() => {})

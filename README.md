@@ -2,7 +2,7 @@
 
 A web UI for Docker Compose stacks, modelled on Dockge. A stack is a folder with a compose file; DockGUI only runs `docker` commands you could type yourself, and shows every one of them.
 
-The design is in [docs/design.md](docs/design.md), the work list in [ROADMAP.md](ROADMAP.md). Milestone 1 (Compose core) is built; Swarm and update checks are not.
+The design is in [docs/design.md](docs/design.md), the work list in [ROADMAP.md](ROADMAP.md). Milestones 1 (Compose core) and 2 (Swarm) are built; update checks are not.
 
 ## Run it
 

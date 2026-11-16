@@ -1,19 +1,34 @@
 // Stack folders on disk. The files are the only source of truth and are never reformatted.
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { stackName, type StackFiles } from '../schema.ts'
+import { parse } from 'yaml'
+import { mode as modeSchema, stackName, type Mode, type StackFiles } from '../schema.ts'
 import type { StackDir } from './model.ts'
 
 // Compose's own order of preference.
 const COMPOSE_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml']
 
-export const STARTER = `services:
+// A marker only records a choice someone made. Without one, the mode is worked out (see model.ts).
+const MARKER = '.dockgui.yaml'
+
+/** The first compose file of a new stack. Each mode gets keys it understands. */
+export const STARTER: Record<Mode, string> = {
+  compose: `services:
   app:
     image: nginx:alpine
     restart: unless-stopped
     ports:
       - "8080:80"
-`
+`,
+  swarm: `services:
+  app:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    deploy:
+      replicas: 1
+`,
+}
 
 /** The one place a stack name becomes a path. Rejects anything that could leave the stacks folder. */
 export function dirOf(stacksDir: string, name: string): string {
@@ -27,8 +42,9 @@ async function locate(dir: string) {
   for (const composeFile of COMPOSE_FILES) {
     const s = await statOrNull(path.join(dir, composeFile))
     if (s?.isFile()) {
-      const env = await statOrNull(path.join(dir, '.env'))
-      return { composeFile, version: `${stamp(s)}/${stamp(env)}` }
+      const [env, marker] = await Promise.all([statOrNull(path.join(dir, '.env')), statOrNull(path.join(dir, MARKER))])
+      // The marker is not part of `version`: that one tells the editor its two files changed.
+      return { composeFile, version: `${stamp(s)}/${stamp(env)}`, markerStamp: stamp(marker) }
     }
   }
   return null
@@ -43,9 +59,9 @@ export async function scan(stacksDir: string, cache = new Map<string, StackDir>(
       const at = await locate(dir)
       if (!at) return null
       const hit = cache.get(name)
-      if (hit && hit.version === at.version && hit.composeFile === at.composeFile) return hit
+      if (hit && hit.version === at.version && hit.composeFile === at.composeFile && hit.markerStamp === at.markerStamp) return hit
       const compose = await fs.readFile(path.join(dir, at.composeFile), 'utf8').catch(() => '')
-      return { name, dir, ...at, compose }
+      return { name, dir, ...at, compose, marker: await readMarker(dir) }
     }),
   )
   const dirs = found.filter((d): d is StackDir => !!d)
@@ -62,7 +78,20 @@ export async function read(stacksDir: string, name: string): Promise<StackFiles>
     fs.readFile(path.join(dir, at.composeFile), 'utf8'),
     fs.readFile(path.join(dir, '.env'), 'utf8').catch(() => ''),
   ])
-  return { ...at, compose, env }
+  return { composeFile: at.composeFile, version: at.version, compose, env }
+}
+
+async function readMarker(dir: string): Promise<Mode | null> {
+  try {
+    return modeSchema.parse(parse(await fs.readFile(path.join(dir, MARKER), 'utf8'))?.mode)
+  } catch {
+    return null // no marker, or one that says nothing we understand
+  }
+}
+
+/** Record how the stack is deployed. Written only when someone deploys or confirms. */
+export async function writeMarker(stacksDir: string, name: string, mode: Mode): Promise<void> {
+  await fs.writeFile(path.join(dirOf(stacksDir, name), MARKER), `# How DockGUI deploys this stack: compose or swarm.\nmode: ${mode}\n`)
 }
 
 /** Writes only what changed, so an untouched file keeps its timestamp. An empty `.env` is no `.env`. */
@@ -77,9 +106,11 @@ export async function write(stacksDir: string, name: string, next: { compose: st
   return read(stacksDir, name)
 }
 
-export async function create(stacksDir: string, name: string): Promise<void> {
+/** `mode` is given on a swarm manager, where creating a stack is also choosing how to deploy it. */
+export async function create(stacksDir: string, name: string, mode: Mode | null): Promise<void> {
   const dir = dirOf(stacksDir, name)
   await fs.mkdir(stacksDir, { recursive: true })
   await fs.mkdir(dir) // fails if the folder exists
-  await fs.writeFile(path.join(dir, COMPOSE_FILES[0]!), STARTER)
+  await fs.writeFile(path.join(dir, COMPOSE_FILES[0]!), STARTER[mode ?? 'compose'])
+  if (mode) await writeMarker(stacksDir, name, mode)
 }

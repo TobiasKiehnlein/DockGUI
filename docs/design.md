@@ -45,6 +45,8 @@ At startup the server asks the CLI which daemon it talks to (`docker context ins
 
 The server has no build step: Node 24 runs the TypeScript sources directly.
 
+Every read from the Docker API has a time limit of 10 seconds: for the answer to begin on streams (events, logs, exec), and for the whole answer on everything else. A daemon that is stuck on one container (an inspect that never returns) therefore cannot freeze the stack list. When Docker does not answer, the list keeps showing the stacks from disk with the last known status, and says that Docker is not answering. CLI commands have no time limit, because a pull may rightly take long; a stuck one blocks only its own stack's queue.
+
 ## Stacks on disk
 
 ```
@@ -52,7 +54,7 @@ The server has no build step: Node 24 runs the TypeScript sources directly.
   <name>/
     compose.yaml      # also accepted: compose.yml, docker-compose.yml, docker-compose.yaml
     .env              # optional
-    .dockgui.yaml     # optional marker, only written for swarm mode
+    .dockgui.yaml     # optional marker: compose or swarm, written on a swarm manager
 ```
 
 - The layout is Dockge's, so both tools can point at the same folder.
@@ -74,12 +76,13 @@ Stacks that run in Docker but have no folder in the stacks directory appear as r
 
 A stack is deployed either as a **compose** project or as a **swarm** stack.
 
-- On a host that is not a swarm manager (including swarm workers), every stack is compose.
-- On a swarm manager, each stack has a compose/swarm toggle. It can only be changed while the stack is down. New stacks default to swarm.
+- On a host that is not a swarm manager (including swarm workers), every stack is compose, and nothing about modes is shown.
+- On a swarm manager, each stack has a compose/swarm toggle. It can only be changed while nothing of the stack is running. New stacks default to swarm; the New stack dialog asks.
+- A Compose stack that was only stopped still has its containers. Switching it to swarm asks first, then removes them with `docker compose down`. Volumes are kept.
 
 ### Resolving a stack's mode
 
-1. The marker file `.dockgui.yaml`. No marker means compose.
+1. The marker file `.dockgui.yaml`, which holds `mode: swarm` or `mode: compose`. Without a marker the mode is worked out by the next steps.
 2. What Docker already runs under that name: a swarm stack or a compose project.
 3. Keys only one side understands:
    - swarm: `deploy.placement`, `deploy.mode: global`, overlay networks, external secrets or configs;
@@ -88,21 +91,34 @@ A stack is deployed either as a **compose** project or as a **swarm** stack.
 
 `deploy.replicas` is not a signal, because plain Compose honours it.
 
-A mode found by steps 2 to 4 is shown as a guess. The marker is written only when the user deploys or confirms. The key lists in step 3 also drive a warning when the user toggles to a mode the file does not fit; the warning names the offending keys.
+A mode found by steps 2 to 4 is shown as a guess, with its reason and a Confirm link. The marker is written only when the user creates the stack, toggles, confirms or deploys. The key lists in step 3 also drive a warning whenever the file does not fit the stack's mode; the warning names the offending keys.
+
+- The marker records compose as well as swarm (the first design wrote it for swarm only). Otherwise choosing compose for a file with swarm keys would not stick: the next look at the file would guess swarm again.
+- If the keys point both ways, the answer is compose, as in step 4.
+- A marker can disagree with what Docker runs (someone deployed by hand). DockGUI says so, refuses to deploy the other way until the stack is stopped, and lets Stop, Restart and Delete act on what is actually running.
+- On a host that is not a manager, a `mode: swarm` marker is left alone and the stack carries a note that it is deployed with Compose there.
 
 ### Action mapping
 
 | Button | Compose | Swarm |
 |---|---|---|
-| Deploy | `docker compose up -d --remove-orphans` | export `.env`, then `docker stack deploy -c compose.yaml --with-registry-auth --prune <name>` |
-| Stop | `docker compose stop` | `docker stack rm <name>` (files stay) |
-| Restart | `docker compose restart` | `docker service update --force` per service |
-| Update | pull, then up | redeploy with a fresh image lookup |
-| Delete | `docker compose down`, then `rm -r <folder>` | stack rm, then remove the folder |
+| Deploy | `docker compose up -d --remove-orphans` | export `.env`, then `docker stack deploy -c compose.yaml --with-registry-auth --prune --detach=true <name>` |
+| Stop | `docker compose stop` | `docker stack rm --detach=false <name>` (files stay) |
+| Restart | `docker compose restart` | `docker service update --force --detach <name>_<service>` per service |
+| Update | pull, then up | the deploy command with `--resolve-image always` |
+| Delete | `docker compose down`, then `rm -r <folder>` | `docker stack rm --detach=false <name>`, then `rm -r <folder>` |
+| Validate | `docker compose config --quiet` | `docker stack config -c compose.yaml`, with `.env` exported and its output not recorded |
 
-- Swarm adds a replica count per service.
+- The swarm commands that change services return at once (`--detach`), so a service that cannot start does not block the stack's queue. Progress shows in the task list instead. `stack rm` waits, so the stack really is down when the command ends.
+- A stopped swarm stack is gone from Docker, so there is no Start; Deploy starts it again.
+- Swarm adds a replica count per service: `docker service scale --detach <name>_<service>=<n>`. It changes the running service only. The next deploy applies the compose file again.
+- Each service lists its tasks with the node they run on. The newest task of every slot is shown, with its error if it failed.
+- A swarm stack that is deployed but has nothing running (failing, pending or scaled to zero) counts as partly running, not as stopped.
+- A swarm stack without a folder is listed as external like a Compose project, but with Restart only: without its file DockGUI could not start it again after removing it.
+- Logs and the terminal reach only containers on the node DockGUI runs on. Logs also include the containers swarm keeps from earlier tasks of the stack, so the history does not end at the last restart.
 - Delete asks the user to type the stack name. Volumes are never removed. If nothing is deployed, `down` is skipped, so a stack with a broken compose file can still be deleted. Removing the folder runs as a visible command like everything else.
-- `docker stack deploy` does not read `.env` by itself. DockGUI exports the values into the command's environment; by hand the user would do the same.
+- `docker stack deploy` does not read `.env` by itself. DockGUI exports the values into the command's environment; by hand the user would do the same. Values are taken as written, without `${OTHER}` expansion inside `.env`. `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG` and `PATH` are never exported, so a stack's `.env` cannot point the command at another daemon.
+- The compose file is never run through `docker compose config` on its way to `docker stack deploy`.
 - One command runs at a time per stack. Later ones wait, and every open browser sees the same live output.
 
 ## Features
@@ -215,6 +231,8 @@ What the mockup does not show follows the same language: dialogs and the activit
 - Stacks for development and tests live in `.dev/` inside the repository (ignored by git), never in `/opt/stacks`.
 - OIDC is developed and tested against a mock provider in a container (`dev/compose.yaml`). Its login page takes any username; `alice` is in the `admins` group. Authentik itself has not been tested yet.
 - The workspace stays on TypeScript 6 until `vue-tsc` runs on TypeScript 7.
+- The swarm integration suite turns Docker Desktop into a one-node swarm if it is not one, and leaves the swarm again afterwards. If it already was a swarm, it is left as it was.
+- Tests run with a Docker config of their own (`.dev/docker-config`): the developer's contexts and CLI plugins, but no credential store. They pull only public images, and so neither depend on registry logins nor hand them to a swarm through `--with-registry-auth`.
 
 ## To verify while building
 
@@ -234,12 +252,12 @@ Confirmed for tRPC 11.28 ([subscriptions](https://trpc.io/docs/server/subscripti
 
 ### `docker stack deploy` without a `version:` key
 
-Accepted by CLI 29.4.0, but the documentation does not say so.
+Accepted. Settled on 2026-11-13 with real deploys to a one-node swarm on Docker Desktop (engine 29.4.0).
 
-- Tested: `docker stack config -c compose.yaml` on a file with no `version:` key exits 0 and renders it as `version: "3.13"`. `stack config` and `stack deploy` load the file with the same code.
-- Not tested: a real `docker stack deploy`, because that needs a swarm. Do it first thing in milestone 2.
-- The documentation is no help: the [reference](https://docs.docker.com/reference/cli/docker/stack/deploy/) says "supports Compose file version 3.0 and above", and the [swarm guide](https://docs.docker.com/engine/swarm/stack-deploy/) says the Compose Specification format "isn't compatible". No release note from 25 to 29 mentions the key.
-- The image pins the CLI to major version 29 for this reason.
+- `docker stack deploy -c compose.yaml --with-registry-auth --prune <name>` on a file with no `version:` key exits 0 and creates the services, both with the host's CLI 29.4.0 and with the CLI inside the DockGUI image, 29.9.3.
+- The swarm integration suite deploys such a file on every run.
+- The documentation still does not say so, which is why the image stays pinned to major version 29.
+- `docker stack deploy` prints that `--detach=false` will become the default in a future release. DockGUI passes `--detach=true` so that its behaviour does not change with it.
 
 ### Validating for swarm without deploying
 

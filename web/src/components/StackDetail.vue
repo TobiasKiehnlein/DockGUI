@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { api, HOST, messageOf, type Service, type Stack, type Validation } from '@/api.ts'
+import { api, HOST, messageOf, type Instance, type Mode, type Service, type Stack, type Validation } from '@/api.ts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ago, duration, shellQuote } from '@/lib/text.ts'
-import { isBusy, lastCommand, leaveGuards, now, openDrawer } from '@/state.ts'
+import { host, isBusy, lastCommand, leaveGuards, now, openDrawer } from '@/state.ts'
 import EditorPane from './EditorPane.vue'
 import LogPane from './LogPane.vue'
 
@@ -46,6 +46,13 @@ watch(
     if (!files.loaded || files.saving || version === files.saved.version) return
     if (dirty.value) files.changedOnDisk = true
     else void load()
+  },
+)
+// The first load failed (the server was restarting, say): try again when the stack list is back.
+watch(
+  () => props.stack,
+  () => {
+    if (props.stack.managed && !files.loaded && files.error) void load()
   },
 )
 // A validation result describes the text it was run on.
@@ -101,6 +108,48 @@ async function run(action: 'start' | 'stop' | 'restart' | 'update') {
   }
 }
 
+/** Run a request and show its error next to the buttons. */
+async function attempt(request: () => Promise<unknown>) {
+  sending.value = true
+  actionError.value = ''
+  try {
+    await request()
+  } catch (e) {
+    actionError.value = messageOf(e)
+  } finally {
+    sending.value = false
+  }
+}
+
+// ---- compose or swarm (only a swarm manager has the choice) ----
+
+/** What the buttons act on: what Docker runs now, or else how the stack would be deployed. */
+const runsAs = computed(() => props.stack.deployedAs ?? props.stack.mode)
+const guessed = computed(() => host.value.manager && props.stack.managed && props.stack.modeSource !== 'marker')
+const guessReason = computed(
+  () => ({ running: 'Docker already runs it this way', keys: 'the file uses keys only this mode understands', default: 'nothing says otherwise' })[props.stack.modeSource as 'running' | 'keys' | 'default'],
+)
+const canSwitch = computed(() => !locked.value && !up.value)
+const modeHint = computed(() => (up.value ? 'Stop the stack before changing how it is deployed' : 'How this stack is deployed'))
+
+const switching = ref(false) // asking before stopped Compose containers are removed
+function setMode(mode: Mode, confirmed = false) {
+  if (mode === props.stack.mode && !guessed.value) return
+  // Stopped Compose containers are still there and have to go before the stack can be a swarm stack.
+  if (mode !== props.stack.mode && props.stack.deployedAs === 'compose' && !confirmed) return void (switching.value = true)
+  switching.value = false
+  void attempt(() => api.stacks.setMode.mutate({ host: HOST, stack: name, mode }))
+}
+
+// ---- replicas of a swarm service ----
+
+const wanted = reactive<Record<string, number>>({}) // typed but not applied yet, per service
+const scale = (svc: Service) =>
+  attempt(async () => {
+    await api.stacks.scale.mutate({ host: HOST, stack: name, service: svc.name, replicas: wanted[svc.name]! })
+    delete wanted[svc.name]
+  })
+
 const deleting = ref(false)
 const typedName = ref('')
 async function remove() {
@@ -123,8 +172,17 @@ const status = computed(() => {
 
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1) // Docker says "Less than a second"
 
+const isSwarm = (svc: Service) => svc.replicas !== null || svc.instances.some((i) => i.node)
+
 function serviceState(svc: Service): { tone: string; text: string; detail: string } {
   const all = svc.instances
+  if (isSwarm(svc)) {
+    // A swarm service is judged against what it should run, not against what happens to exist.
+    const running = all.filter((i) => i.state === 'running').length
+    const wants = svc.replicas ?? all.length
+    if (!wants) return { tone: 'off', text: 'Scaled to 0', detail: '' }
+    return { tone: running >= wants ? 'ok' : 'warn', text: `${running} of ${wants} running`, detail: '' }
+  }
   if (!all.length) return { tone: 'off', text: 'Not created', detail: '' }
   if (all.length > 1) {
     const running = all.filter((i) => i.state === 'running').length
@@ -141,9 +199,25 @@ function serviceState(svc: Service): { tone: string; text: string; detail: strin
   if (exited) return { tone: 'off', text: 'Exited', detail: `code ${exited[1]}, ${lower(exited[2]!)}` }
   return { tone: state === 'restarting' || state === 'paused' ? 'warn' : 'off', text: state.charAt(0).toUpperCase() + state.slice(1), detail: '' }
 }
-const portsOf = (svc: Service) => [...new Set(svc.instances.flatMap((i) => i.ports))]
 const portUrl = (port: number) => `http://${location.hostname}:${port}`
-const canExec = (svc: Service) => svc.instances.some((i) => i.state === 'running')
+
+/** One line per instance: every swarm task with its node, and the containers of a scaled Compose service. */
+const rows = (svc: Service) => (isSwarm(svc) || svc.instances.length > 1 ? svc.instances : [])
+function instanceState(i: Instance): { tone: string; detail: string } {
+  const tone = i.state === 'running' ? 'ok' : ['failed', 'rejected', 'orphaned', 'dead'].includes(i.state) ? 'err' : ['shutdown', 'complete', 'exited', 'created'].includes(i.state) ? 'off' : 'warn'
+  if (!i.since) return { tone, detail: lower(i.status.replace(/^Up /, '')) } // a container: Docker's own wording
+  const problem = tone === 'err' || i.state === 'pending' ? i.status : '' // why a task is not running
+  return { tone, detail: [ago(Date.parse(i.since), now.value), problem].filter(Boolean).join(', ') }
+}
+
+// A terminal needs a container on this host. A swarm task on another node has none here.
+const canExec = (svc: Service) => svc.instances.some((i) => i.state === 'running' && i.container)
+const execHint = (svc: Service) =>
+  canExec(svc)
+    ? 'Terminal'
+    : svc.instances.some((i) => i.state === 'running')
+      ? 'Its tasks run on other nodes. A terminal there needs an agent on that node, which DockGUI does not have yet.'
+      : 'A terminal needs a running container'
 
 const terminal = ref<Service | null>(null)
 
@@ -168,16 +242,29 @@ watch(
         <span class="pill" :class="status.tone">{{ status.text }}</span>
         <span v-if="stack.self" class="pill off">This tool</span>
         <span v-else-if="!stack.managed" class="pill off">Not managed by DockGUI</span>
+        <template v-if="host.manager && stack.managed">
+          <span class="seg" role="group" aria-label="Deploy as" :title="modeHint">
+            <button :aria-pressed="stack.mode === 'compose'" :disabled="!canSwitch" @click="setMode('compose')">Compose</button>
+            <button :aria-pressed="stack.mode === 'swarm'" :disabled="!canSwitch" @click="setMode('swarm')">Swarm</button>
+          </span>
+          <span v-if="guessed" class="dim text-[12.5px]">
+            Guessed: {{ guessReason }}.
+            <button class="link" :disabled="locked" title="Keep this mode. It is also settled when you deploy." @click="setMode(stack.mode)">Confirm</button>
+          </span>
+        </template>
+        <span v-else-if="host.manager && stack.mode === 'swarm'" class="pill off">Swarm stack</span>
         <p class="path" :title="stack.dir ?? undefined">{{ stack.dir ?? 'Started outside the stacks folder' }}</p>
       </div>
       <div class="actions" :title="stack.self ? 'DockGUI cannot stop, restart or redeploy itself. Use the docker CLI on the host.' : undefined">
         <template v-if="stack.managed">
           <button class="btn quiet" :disabled="locked" @click="((typedName = ''), (deleting = true))">Delete</button>
-          <button class="btn" :disabled="locked || !up" @click="run('stop')">Stop</button>
+          <button class="btn" :disabled="locked || !up" :title="runsAs === 'swarm' ? 'Remove the stack from the swarm. The files stay.' : undefined" @click="run('stop')">Stop</button>
           <button class="btn" :disabled="locked || stack.status === 'down'" @click="run('restart')">Restart</button>
-          <button class="btn" :disabled="locked" title="Pull the images, then deploy" @click="run('update')">Update</button>
+          <button class="btn" :disabled="locked" :title="stack.mode === 'swarm' ? 'Deploy again and look the images up afresh' : 'Pull the images, then deploy'" @click="run('update')">Update</button>
           <button class="btn primary" :disabled="locked || !files.loaded" title="Save, validate and deploy" @click="send(true)">Deploy</button>
         </template>
+        <!-- Without its file, a swarm stack that was removed could not be started again: only restart is offered. -->
+        <button v-else-if="runsAs === 'swarm'" class="btn" :disabled="locked" title="Restart every service. Stopping is not offered: without its file, DockGUI could not start the stack again." @click="run('restart')">Restart</button>
         <template v-else>
           <button class="btn" :disabled="locked || stack.status === 'running'" @click="run('start')">Start</button>
           <button class="btn" :disabled="locked || !up" @click="run('stop')">Stop</button>
@@ -193,7 +280,7 @@ watch(
       <article v-for="svc in stack.services" :key="svc.name" class="card svc">
         <div class="svc-top">
           <span class="svc-name">{{ svc.name }}</span>
-          <button class="chip-icon" :disabled="!canExec(svc)" :aria-label="`Open a terminal in ${svc.name}`" :title="canExec(svc) ? 'Terminal' : 'A terminal needs a running container'" @click="terminal = svc">
+          <button class="chip-icon" :disabled="!canExec(svc)" :aria-label="`Open a terminal in ${svc.name}`" :title="execHint(svc)" @click="terminal = svc">
             <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M13 15h4" /></svg>
           </button>
         </div>
@@ -201,8 +288,21 @@ watch(
         <div class="svc-foot">
           <span class="pill" :class="serviceState(svc).tone">{{ serviceState(svc).text }}</span>
           <span class="dim">{{ serviceState(svc).detail }}</span>
-          <a v-for="port in portsOf(svc)" :key="port" :href="portUrl(port)" target="_blank" rel="noopener">Port {{ port }}</a>
+          <a v-for="port in svc.ports" :key="port" :href="portUrl(port)" target="_blank" rel="noopener">Port {{ port }}</a>
+          <form v-if="svc.replicas !== null && stack.managed" class="replicas push" title="Runs docker service scale. The next deploy sets it back to what the compose file says." @submit.prevent="scale(svc)">
+            <label class="dim" :for="`replicas-${svc.name}`">Replicas</label>
+            <input :id="`replicas-${svc.name}`" class="textbox" type="number" min="0" max="1000" :value="wanted[svc.name] ?? svc.replicas" :disabled="locked" @input="wanted[svc.name] = ($event.target as HTMLInputElement).valueAsNumber" />
+            <button v-if="wanted[svc.name] !== undefined && wanted[svc.name] !== svc.replicas" class="btn small" :disabled="locked || !Number.isInteger(wanted[svc.name]) || wanted[svc.name]! < 0">Scale</button>
+          </form>
         </div>
+        <ul v-if="rows(svc).length" class="tasks" :aria-label="`Instances of ${svc.name}`">
+          <li v-for="i in rows(svc)" :key="i.id">
+            <span class="task-name" :title="i.name">{{ i.name }}</span>
+            <span v-if="i.node" class="dim" :title="i.container ? 'On the node DockGUI runs on' : 'On another node'">on {{ i.node }}</span>
+            <span class="pill" :class="instanceState(i).tone">{{ i.state }}</span>
+            <span class="dim task-detail" :title="instanceState(i).detail">{{ instanceState(i).detail }}</span>
+          </li>
+        </ul>
       </article>
     </section>
 
@@ -240,13 +340,28 @@ watch(
 
     <TerminalDialog v-if="terminal" :service="terminal" @close="terminal = null" />
 
+    <Dialog v-model:open="switching">
+      <DialogContent class="sm:max-w-[460px]">
+        <DialogHeader>
+          <DialogTitle class="text-lg font-medium">Switch {{ name }} to swarm?</DialogTitle>
+          <DialogDescription class="dim">
+            Its stopped containers are removed first, with <code class="cmd">docker compose down</code>. Volumes are kept. After that, Deploy starts it as a swarm stack.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="switching = false">Cancel</Button>
+          <Button type="button" @click="setMode('swarm', true)">Remove containers and switch</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="deleting">
       <DialogContent class="sm:max-w-[460px]">
         <form class="grid gap-4" @submit.prevent="remove">
           <DialogHeader>
             <DialogTitle class="text-lg font-medium">Delete {{ name }}?</DialogTitle>
             <DialogDescription class="dim">
-              This {{ stack.status === 'down' ? 'removes' : 'runs docker compose down, then removes' }} the folder
+              This {{ stack.status === 'down' ? 'removes' : `runs ${runsAs === 'swarm' ? 'docker stack rm' : 'docker compose down'}, then removes` }} the folder
               <code class="cmd">{{ stack.dir }}</code> with everything in it. Volumes are kept. It cannot be undone.
             </DialogDescription>
           </DialogHeader>

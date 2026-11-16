@@ -5,7 +5,7 @@ import type { createAdmin, createLimiter } from './auth.ts'
 import type { Config } from './config.ts'
 import { EngineError, type Engine } from './engine/index.ts'
 import * as s from './schema.ts'
-import type { ActivityEvent, Stack, User } from './schema.ts'
+import type { ActivityEvent, Snapshot, User } from './schema.ts'
 
 export type * from './schema.ts'
 
@@ -24,8 +24,9 @@ export type Context = {
 }
 
 const t = initTRPC.context<Context>().create({
-  // Proxies drop idle connections; a ping every 15 s keeps the streams open.
-  sse: { ping: { enabled: true, intervalMs: 15_000 }, client: { reconnectAfterInactivityMs: 45_000 } },
+  // Proxies drop idle connections; a ping every 5 s keeps the streams open. A browser that hears
+  // nothing for 15 s reconnects, so an open page recovers soon after DockGUI itself restarts.
+  sse: { ping: { enabled: true, intervalMs: 5_000 }, client: { reconnectAfterInactivityMs: 15_000 } },
 })
 
 /** Turn the engine's own errors into the matching HTTP status. */
@@ -74,13 +75,16 @@ export const appRouter = t.router({
   stacks: t.router({
     list: onHost.query(({ ctx }) => ctx.engine.stacks()),
 
-    /** The whole list, again on every change on disk or in Docker. */
-    watch: onHost.subscription(async function* ({ ctx, signal }): AsyncGenerator<Stack[]> {
+    /** The whole list and what the host can do, again on every change on disk or in Docker. */
+    watch: onHost.subscription(async function* ({ ctx, signal }): AsyncGenerator<Snapshot> {
       yield* ctx.engine.watch(signal!)
     }),
 
     files: onHost.input(s.stackInput).query(({ ctx, input }) => ctx.engine.files(input.stack)),
-    create: onHost.input(s.createInput).mutation(({ ctx, input }) => ctx.engine.create(input.name)),
+    create: onHost.input(s.createInput).mutation(({ ctx, input }) => ctx.engine.create(input.name, input.mode)),
+    /** Choose compose or swarm for a stack that is down, or confirm a guessed mode. Swarm managers only. */
+    setMode: onHost.input(s.modeInput).mutation(({ ctx, input }) => ctx.engine.setMode(input.stack, input.mode, ctx.user.name)),
+    scale: onHost.input(s.scaleInput).mutation(({ ctx, input }) => ctx.engine.scale(input.stack, input.service, input.replicas, ctx.user.name)),
     save: onHost.input(s.saveInput).mutation(({ ctx, input }) => ctx.engine.save(input.stack, input, ctx.user.name)),
     /** Save, validate, and deploy if valid. The deploy itself is followed in the activity stream. */
     deploy: onHost.input(s.saveInput).mutation(({ ctx, input }) => ctx.engine.deploy(input.stack, input, ctx.user.name)),

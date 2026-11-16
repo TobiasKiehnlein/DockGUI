@@ -1,10 +1,28 @@
-// Runs once before the tests: refuse anything but local Docker Desktop, and make sure the
-// mock identity provider from dev/compose.yaml is up.
+// Runs once before the tests: give them their own Docker config, refuse anything but local
+// Docker Desktop, and make sure the mock identity provider from dev/compose.yaml is up.
 import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+/**
+ * A Docker config without a credential store, in `.dev/` (see vitest.config.ts, which points the
+ * tests at it). The tests pull only public images, so they must neither depend on the developer's
+ * registry logins nor hand them to a swarm with `--with-registry-auth`. The contexts and the
+ * CLI plugins (compose) are the developer's own.
+ */
+function isolateDockerConfig(dir: string) {
+  const real = process.env.DOCKER_CONFIG && process.env.DOCKER_CONFIG !== dir ? process.env.DOCKER_CONFIG : path.join(os.homedir(), '.docker')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ cliPluginsExtraDirs: [path.join(real, 'cli-plugins')] }, null, 2))
+  fs.rmSync(path.join(dir, 'contexts'), { force: true })
+  if (fs.existsSync(path.join(real, 'contexts'))) fs.symlinkSync(path.join(real, 'contexts'), path.join(dir, 'contexts'))
+  process.env.DOCKER_CONFIG = dir
+}
+
 export default async function setup() {
+  isolateDockerConfig(path.resolve(import.meta.dirname, '../../.dev/docker-config'))
   const docker = (...args: string[]) =>
     execFileSync('docker', ['--context', 'desktop-linux', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 

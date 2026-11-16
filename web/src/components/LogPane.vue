@@ -35,6 +35,8 @@ const tagWidth = computed(() => `${Math.min(Math.max(...services.value.map((s) =
 const toggle = (service: string) => void (hidden.has(service) ? hidden.delete(service) : hidden.add(service))
 
 const shown = computed(() => (hidden.size ? lines.value.filter((l) => !hidden.has(l.service)) : lines.value))
+// Logs are read from containers on this host. Swarm tasks on other nodes have none here.
+const elsewhere = computed(() => props.stack.services.some((s) => s.instances.some((i) => i.state === 'running' && i.node && !i.container)))
 
 // ---- search: highlights hits in the loaded lines and steps through them ----
 const needle = computed(() => query.value.trim().toLowerCase())
@@ -90,7 +92,9 @@ function append(batch: LogLine[]) {
 
 // ---- the stream ----
 let stream: { unsubscribe(): void } | undefined
-onMounted(async () => {
+async function start() {
+  loading.value = true
+  error.value = ''
   try {
     const page = await api.logs.history.query({ host: HOST, stack: props.stack.name, limit: PAGE })
     lines.value = page.lines.map(toLine)
@@ -105,8 +109,16 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
+onMounted(start)
 onBeforeUnmount(() => stream?.unsubscribe())
+// The first load failed (the server was restarting, say): try again when the stack list is back.
+watch(
+  () => props.stack,
+  () => {
+    if (error.value && !loading.value && !stream) void start()
+  },
+)
 
 function follow() {
   following.value = !following.value
@@ -146,6 +158,7 @@ function download() {
     </div>
 
     <div ref="scroller" class="scroll logs" :class="{ wrap, 'no-time': !showTime }" :style="{ '--svc-width': tagWidth, overflowAnchor: 'none' }" tabindex="0" role="log" aria-label="Log lines" @scroll.passive="onScroll">
+      <p v-if="elsewhere" class="dim m-0 px-4 pb-1 font-sans">Tasks on other nodes are running too. Their logs are not shown here; that needs an agent on those nodes.</p>
       <p v-if="older.loading || (older.more && lines.length >= MAX)" class="dim m-0 px-4 font-sans">{{ older.loading ? 'Loading older lines…' : `Showing the newest ${MAX.toLocaleString('en')} lines.` }}</p>
       <div v-for="l in shown" :key="l.id" v-memo="[pattern, l.id === currentId, colour(l.service), showTime]" class="logline" :class="{ current: l.id === currentId }">
         <time v-if="showTime" :datetime="l.ts" :title="l.ts">{{ l.time }}</time>

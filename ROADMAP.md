@@ -20,14 +20,14 @@ The design behind this list is in [docs/design.md](docs/design.md).
 
 ## Milestone 2: Swarm
 
-- [ ] Detect whether the host is a swarm manager
-- [ ] Per-stack compose/swarm toggle and the `.dockgui.yaml` marker
-- [ ] Mode guessing, with the guess labelled
-- [ ] Warning when toggling to a mode the file does not fit
-- [ ] Swarm action mapping, with `.env` exported for deploys
-- [ ] Replica count per service
-- [ ] Services → tasks → node view
-- [ ] Exec only for containers on the local node
+- [x] Detect whether the host is a swarm manager
+- [x] Per-stack compose/swarm toggle and the `.dockgui.yaml` marker
+- [x] Mode guessing, with the guess labelled
+- [x] Warning when toggling to a mode the file does not fit
+- [x] Swarm action mapping, with `.env` exported for deploys
+- [x] Replica count per service
+- [x] Services → tasks → node view
+- [x] Exec only for containers on the local node
 
 ## Milestone 3: Updates
 

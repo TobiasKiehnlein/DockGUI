@@ -205,6 +205,13 @@
     background: none;
     color: var(--muted);
   }
+  .seg button:disabled {
+    opacity: 1; /* the whole control reads as locked, the chosen side stays legible */
+    color: var(--faint);
+  }
+  .seg button[aria-pressed='true']:disabled {
+    color: var(--muted);
+  }
   .seg button[aria-pressed='true'],
   .seg button[aria-selected='true'] {
     background: var(--solid);
@@ -523,6 +530,51 @@
   }
   .svc-foot .push {
     margin-left: auto;
+  }
+  .replicas {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .replicas .textbox {
+    width: 4.2em;
+    height: 28px;
+    padding: 0 6px 0 8px;
+    font: 12.5px var(--mono);
+  }
+  .replicas .btn.small {
+    padding: 3px 10px;
+    font-size: 12.5px;
+  }
+
+  /* The instances of a service: swarm tasks with their node, or the containers of a scaled service. */
+  .tasks {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0;
+    font-size: 12.5px;
+  }
+  .tasks li {
+    display: flex;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 5px 0;
+    border-top: 1px solid var(--line);
+    min-width: 0;
+  }
+  .tasks li:last-child {
+    padding-bottom: 0;
+  }
+  .task-name {
+    font: 12.5px var(--mono);
+    white-space: nowrap;
+  }
+  .task-detail {
+    margin-left: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .work {

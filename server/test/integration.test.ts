@@ -88,8 +88,8 @@ describe('engine on Docker Desktop', () => {
   })
 
   it('creates a stack as a folder with a starter compose file', async () => {
-    await engine.create(name)
-    expect(await fs.readdir(path.join(stacksDir, name))).toEqual(['compose.yaml'])
+    await engine.create(name, 'compose') // said out loud, so this suite also passes on a swarm manager
+    expect(await fs.readdir(path.join(stacksDir, name))).toContain('compose.yaml')
     expect(await stack()).toMatchObject({ managed: true, status: 'down', dir: path.join(stacksDir, name), composeFile: 'compose.yaml' })
     expect((await stack())!.services.map((s) => s.name)).toEqual(['app'])
     await expect(engine.create(name)).rejects.toMatchObject({ code: 'CONFLICT' })
@@ -126,7 +126,7 @@ describe('engine on Docker Desktop', () => {
     const stop = new AbortController()
     const seen: (string | null | undefined)[] = []
     void (async () => {
-      for await (const stacks of engine.watch(stop.signal)) seen.push(stacks.find((s) => s.name === name)?.version)
+      for await (const { stacks } of engine.watch(stop.signal)) seen.push(stacks.find((s) => s.name === name)?.version)
     })()
     await waitFor(() => seen.length >= 1)
     await fs.writeFile(path.join(stacksDir, name, 'compose.yaml'), TICKER + '# edited in vim\n')
@@ -377,8 +377,9 @@ describe('over HTTP', () => {
   }
 
   it('streams stacks, activity and logs as server-sent events', async () => {
-    const [stacks] = await events('stacks.watch', { host: 'local' }, (d) => d.length >= 1)
-    expect(stacks.map((s: any) => s.name)).toContain(name)
+    const [snapshot0] = await events('stacks.watch', { host: 'local' }, (d) => d.length >= 1)
+    expect(snapshot0.stacks.map((s: any) => s.name)).toContain(name)
+    expect(snapshot0.problem).toBe(null)
 
     const [snapshot] = await events('activity.watch', { host: 'local' }, (d) => d.length >= 1)
     expect(snapshot.type).toBe('snapshot')
