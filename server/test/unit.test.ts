@@ -38,6 +38,24 @@ describe('command building', () => {
     expect(argv('start', external)).toEqual(['docker compose -p uptime-kuma start'])
     for (const a of ['deploy', 'update', 'delete', 'validate'] as const) expect(() => steps(a, external)).toThrow()
   })
+
+  describe("DockGUI's own stack", () => {
+    const self = { id: '0123456789abcdef'.repeat(4), image: 'ghcr.io/example/dockgui:latest' }
+    const own = { ...managed, name: 'dockgui', dir: '/opt/stacks/dockgui', self }
+
+    it('updates from a helper container, because `up` would stop the container the command runs in', () => {
+      expect(argv('update', own)).toEqual([
+        'docker compose pull',
+        'docker run --rm --detach --name dockgui-self-update --volumes-from 0123456789ab --env DOCKER_HOST --workdir /opt/stacks/dockgui --entrypoint docker ghcr.io/example/dockgui:latest compose up -d --remove-orphans',
+      ])
+    })
+
+    it('offers nothing else, and no update without its compose file or as a swarm stack', () => {
+      for (const a of ['deploy', 'start', 'stop', 'restart', 'delete'] as const) expect(() => steps(a, own)).toThrow(/its own stack/)
+      expect(() => steps('update', { ...own, managed: false })).toThrow(/its own stack/)
+      expect(() => steps('update', { ...own, mode: 'swarm' })).toThrow(/its own stack/)
+    })
+  })
 })
 
 describe('validation output', () => {

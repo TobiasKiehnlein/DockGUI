@@ -69,7 +69,10 @@ Every read from the Docker API has a time limit of 10 seconds: for the answer to
 Stacks that run in Docker but have no folder in the stacks directory appear as read-only "external" entries: status, logs, and start, stop and restart, but no editing. DockGUI lists itself this way too.
 
 - A stack here means a Compose project. A container started with plain `docker run` is not listed, and neither is DockGUI itself if it was started that way.
-- Every action is disabled on DockGUI's own stack, also when its compose file lives in the stacks folder: a deploy from inside the container it replaces would kill the command half way.
+- On DockGUI's own stack only Update is offered, and only when it runs as a Compose project whose file is in the stacks folder. Everything else is disabled there: Stop and Delete would take the UI away, and a deploy from inside the container it replaces would kill the command half way.
+- Update on its own stack pulls as usual, then hands `up` to a helper container from DockGUI's own image, which the daemon keeps alive while DockGUI is replaced: `docker run --rm --detach --name <stack>-self-update --volumes-from <own container> --env DOCKER_HOST --workdir <stack folder> --entrypoint docker <own image> compose up -d --remove-orphans`. `--volumes-from` gives the helper the Docker socket and the stack folder at the same paths.
+- The page reconnects by itself after the update. The activity entry of the update is lost, because the activity list lives in memory. The helper removes itself, so its output is gone too; to see why an update did nothing, run the shown command without `--detach --rm`.
+- Checked on 2026-11-16 on Docker Desktop: a DockGUI container that manages its own stack replaced itself with a newer image under the same tag, and the open page reconnected still signed in. Not checked: a swarm-mode DockGUI, which stays blocked.
 - External stacks are addressed by name: `docker compose -p <name> start`, run in `/`.
 
 ## Deploy modes

@@ -45,12 +45,12 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
   const docker = createDocker(endpoint.slice('unix://'.length), opts.dockerTimeoutMs)
 
   const self = await detectSelf()
-  async function detectSelf(): Promise<Self | null> {
+  async function detectSelf(): Promise<(Self & { image: string }) | null> {
     if (!existsSync('/.dockerenv')) return null
     const mountinfo = await fs.readFile('/proc/self/mountinfo', 'utf8').catch(() => '')
     const id = /\/containers\/([0-9a-f]{64})\//.exec(mountinfo)?.[1] ?? os.hostname()
     const info = await docker.inspect(id).catch(() => null)
-    return info ? { id: info.Id, stacksDir, hostStacksDir: mapToHost(info.Mounts ?? [], stacksDir) } : null
+    return info ? { id: info.Id, image: info.Config.Image, stacksDir, hostStacksDir: mapToHost(info.Mounts ?? [], stacksDir) } : null
   }
 
   // ---- live state ----
@@ -228,14 +228,14 @@ export async function createEngine(opts: { stacksDir: string; dockerTimeoutMs?: 
   /** Queue an action and return at once; progress is in the activity stream. */
   async function act(name: string, action: Exclude<Action, 'validate'>, user: string): Promise<void> {
     const stack = await find(name)
-    if (stack.self) throw new EngineError('BAD_REQUEST', 'DockGUI cannot do this to its own stack. Use the docker CLI on the host.')
     const deploying = action === 'deploy' || action === 'update'
     if (deploying && stack.deployedAs && stack.deployedAs !== stack.mode)
       throw new EngineError('CONFLICT', `Docker is running this as a ${stack.deployedAs} stack. Stop it before deploying it as ${stack.mode}.`)
     // Deploys use the chosen mode. Everything else acts on what is actually running.
     let plan: Step[]
     try {
-      plan = steps(action, targetOf(stack, deploying ? stack.mode : (stack.deployedAs ?? stack.mode)))
+      // On its own stack `steps` refuses everything but an update, which it hands to a helper container.
+      plan = steps(action, { ...targetOf(stack, deploying ? stack.mode : (stack.deployedAs ?? stack.mode)), ...(stack.self && self ? { self } : {}) })
     } catch (e) {
       throw new EngineError('BAD_REQUEST', (e as Error).message)
     }

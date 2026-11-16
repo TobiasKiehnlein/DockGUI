@@ -16,12 +16,16 @@ export type Target = {
   mode: Mode
   composeFile?: string | null
   services?: string[] // the services Docker runs for it, for the per-service swarm commands
+  self?: { id: string; image: string } // only for DockGUI's own stack: its container, and the image that runs in it
 }
 
 const compose = (...args: string[]) => ['docker', 'compose', ...args]
 
 /** The commands for an action, in order. A later step runs only if the earlier ones succeeded. */
 export function steps(action: Action, t: Target): Step[] {
+  // Its own stack DockGUI can only update, and only where the helper container below can do it.
+  if (t.self && !(action === 'update' && t.mode === 'compose' && t.managed && t.dir))
+    throw new Error('DockGUI cannot do this to its own stack. Use the docker CLI on the host.')
   return t.mode === 'swarm' ? swarmSteps(action, t) : composeSteps(action, t)
 }
 
@@ -45,11 +49,26 @@ function composeSteps(action: Action, t: Target): Step[] {
     case 'restart':
       return [here('restart')]
     case 'update':
-      return [here('pull'), here('up', '-d', '--remove-orphans')]
+      return [here('pull'), t.self ? selfUpdate(t) : here('up', '-d', '--remove-orphans')]
     case 'delete':
       return [here('down')] // never -v: volumes stay. The folder is removed by the engine afterwards.
   }
 }
+
+/**
+ * `up` on DockGUI's own stack stops the container the command runs in, which would kill it half
+ * way and leave nothing running. So `up` runs in a helper container from the same image: the daemon
+ * keeps that one alive while DockGUI is replaced. `--volumes-from` gives it the Docker socket and
+ * the stack folder at the same paths. To see why an update did nothing, run it without `--detach --rm`.
+ */
+const selfUpdate = (t: Target): Step => ({
+  argv: [
+    'docker', 'run', '--rm', '--detach', '--name', `${t.name}-self-update`,
+    '--volumes-from', t.self!.id.slice(0, 12), '--env', 'DOCKER_HOST', '--workdir', t.dir!,
+    '--entrypoint', 'docker', t.self!.image, 'compose', 'up', '-d', '--remove-orphans',
+  ],
+  cwd: t.dir!,
+})
 
 function swarmSteps(action: Action, t: Target): Step[] {
   const cwd = t.dir ?? '/'

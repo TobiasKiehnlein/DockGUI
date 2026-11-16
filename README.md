@@ -16,6 +16,8 @@ It pulls the image that GitHub Actions publishes to `ghcr.io/tobiaskiehnlein/doc
 
 Open `http://<host>:5080`. The first login sets the local admin password.
 
+DockGUI can update itself: keep its compose file in a folder inside the stacks folder, and use Update on the stack marked "This tool". Stop, restart and delete stay switched off there.
+
 Mount the stacks folder at the same path inside the container as on the host. If the paths differ, DockGUI still works but warns on every stack that uses a relative bind mount.
 
 ## Settings

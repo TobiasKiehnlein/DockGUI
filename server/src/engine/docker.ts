@@ -104,7 +104,7 @@ export function createDocker(socketPath: string, timeoutMs = 10_000) {
   }
 
   const inspect = (id: string) =>
-    json<{ Id: string; Config: { Tty: boolean }; Mounts?: Mount[] }>('GET', `/containers/${encodeURIComponent(id)}/json`)
+    json<{ Id: string; Config: { Tty: boolean; Image: string }; Mounts?: Mount[] }>('GET', `/containers/${encodeURIComponent(id)}/json`)
 
   return {
     containers: () => json<Container[]>('GET', '/containers/json?all=true'),

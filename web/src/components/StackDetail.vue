@@ -93,7 +93,10 @@ onBeforeUnmount(() => {
 
 const sending = ref(false)
 const actionError = ref('')
-const locked = computed(() => sending.value || files.saving || isBusy(name) || props.stack.self)
+const busy = computed(() => sending.value || files.saving || isBusy(name))
+const locked = computed(() => busy.value || props.stack.self)
+// DockGUI can replace itself from a helper container, but only as a Compose project whose file is in the stacks folder.
+const canSelfUpdate = computed(() => props.stack.self && props.stack.managed && props.stack.deployedAs === 'compose')
 const up = computed(() => props.stack.status === 'running' || props.stack.status === 'partial')
 
 async function run(action: 'start' | 'stop' | 'restart' | 'update') {
@@ -255,12 +258,19 @@ watch(
         <span v-else-if="host.manager && stack.mode === 'swarm'" class="pill off">Swarm stack</span>
         <p class="path" :title="stack.dir ?? undefined">{{ stack.dir ?? 'Started outside the stacks folder' }}</p>
       </div>
-      <div class="actions" :title="stack.self ? 'DockGUI cannot stop, restart or redeploy itself. Use the docker CLI on the host.' : undefined">
+      <div class="actions" :title="stack.self ? 'DockGUI can update itself, but not stop, restart or redeploy itself. Use the docker CLI on the host for those.' : undefined">
         <template v-if="stack.managed">
           <button class="btn quiet" :disabled="locked" @click="((typedName = ''), (deleting = true))">Delete</button>
           <button class="btn" :disabled="locked || !up" :title="runsAs === 'swarm' ? 'Remove the stack from the swarm. The files stay.' : undefined" @click="run('stop')">Stop</button>
           <button class="btn" :disabled="locked || stack.status === 'down'" @click="run('restart')">Restart</button>
-          <button class="btn" :disabled="locked" :title="stack.mode === 'swarm' ? 'Deploy again and look the images up afresh' : 'Pull the images, then deploy'" @click="run('update')">Update</button>
+          <button
+            class="btn"
+            :disabled="canSelfUpdate ? busy : locked"
+            :title="canSelfUpdate ? 'Pull the image, then replace DockGUI from a helper container. This page reconnects after a few seconds.' : stack.mode === 'swarm' ? 'Deploy again and look the images up afresh' : 'Pull the images, then deploy'"
+            @click="run('update')"
+          >
+            Update
+          </button>
           <button class="btn primary" :disabled="locked || !files.loaded" title="Save, validate and deploy" @click="send(true)">Deploy</button>
         </template>
         <!-- Without its file, a swarm stack that was removed could not be started again: only restart is offered. -->
