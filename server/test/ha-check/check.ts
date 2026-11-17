@@ -129,44 +129,63 @@ await waitFor(async () => (await engine.stacks()).find((s) => s.name === name)?.
 await engine.checkUpdates()
 
 const start = (install: boolean) => startMqtt({ url: BROKER, username: undefined, password: undefined, install }, engine, { version: 'check', publicUrl: 'http://localhost:5173', node })
-let adapter = start(false)
 
 type State = { entity_id: string; state: string; attributes: Record<string, any> }
 type Device = { name: string; manufacturer: string; model: string; configuration_url: string; identifiers: unknown }
+/** The update entities of a stack: the one named like the stack, and any named "<stack> <service>" as version 0.1.1 made them. */
 const updates = async (stack: string): Promise<State[]> =>
-  (await api('/api/states').then((r) => r.json())).filter((s: State) => s.entity_id.startsWith('update.') && String(s.attributes.friendly_name).startsWith(`${stack} `))
-const entity = async (service: string) => (await updates(name)).find((s) => s.attributes.friendly_name === `${name} ${service}`)
+  (await api('/api/states').then((r) => r.json())).filter((s: State) => s.entity_id.startsWith('update.') && (s.attributes.friendly_name === stack || String(s.attributes.friendly_name).startsWith(`${stack} `)))
+const entity = async () => (await updates(name)).find((s) => s.attributes.friendly_name === name)
 const devices = async () => (await ws<Device[]>({ type: 'config/device_registry/list' })).filter((d) => JSON.stringify(d.identifiers).includes(`"${t.device(name)}"`))
 const install = (entity_id: string) => api('/api/services/update/install', { entity_id })
 const INSTALL = 1 // UpdateEntityFeature.INSTALL
+const hand = await mqtt.connectAsync(BROKER)
+
+// 0. what version 0.1.1 left in Home Assistant: the stack as a device with an update entity per service
+const legacyState = (service: string) => `${t.base}/${name}/${service}/state`
+await hand.publishAsync(t.availability, 'online', { retain: true, qos: 1 })
+for (const service of ['app', 'worker']) await hand.publishAsync(legacyState(service), JSON.stringify({ installed_version: 'stable@000000000000', latest_version: 'stable@000000000000', in_progress: false }), { retain: true, qos: 1 })
+await hand.publishAsync(
+  `homeassistant/device/${t.device(name)}/config`,
+  JSON.stringify({
+    dev: { ids: t.device(name), name, mf: 'DockGUI', mdl: 'Compose stack' },
+    o: { name: 'DockGUI', sw: '0.1.1', url: 'https://github.com/TobiasKiehnlein/DockGUI' },
+    availability_topic: t.availability,
+    cmps: Object.fromEntries(['app', 'worker'].map((service) => [service, { p: 'update', unique_id: `${t.device(name)}_${service}`, name: service, title: IMAGE, state_topic: legacyState(service) }])),
+  }),
+  { retain: true, qos: 1 },
+)
+await waitFor(async () => (await updates(name)).length === 2, 'the entities per service of version 0.1.1 to appear in Home Assistant')
+const legacy = (await updates(name)).map((s) => s.attributes.friendly_name).sort().join(', ')
 
 // 1. discovery
-await waitFor(async () => (await updates(name)).length >= 2, 'the update entities to appear in Home Assistant')
+let adapter = start(false)
+await waitFor(async () => (await entity()) && (await updates(name)).length === 1, 'the stack to be one update entity in Home Assistant')
+check(true, `an upgrade from version 0.1.1 leaves nothing behind: Home Assistant had "${legacy}" and now has only "${(await updates(name)).map((s) => s.attributes.friendly_name).join(', ')}"`)
 const found = await devices()
 check(found.length === 1 && found[0]!.name === name, `one device per stack: Home Assistant has device "${found[0]?.name}" (manufacturer ${found[0]?.manufacturer}, model ${found[0]?.model})`)
 check(found[0]?.manufacturer === 'DockGUI' && found[0]?.model === 'Compose stack' && found[0]?.configuration_url === `http://localhost:5173/stack/${name}`, 'the device carries DockGUI as manufacturer, the stack kind as model, and a link back to DockGUI')
-const all = await updates(name)
-check(all.length === 2 && all.map((s) => s.attributes.friendly_name).sort().join() === `${name} app,${name} worker`, `one update entity per tracked service: ${all.map((s) => s.entity_id).join(', ')} (the opted-out service has none)`)
-const app = (await entity('app'))!
+const app = (await entity())!
+check(app.entity_id === `update.${name.replace(/-/g, '_')}`, `one update entity for the whole stack, named like the stack: ${app.entity_id} ("${app.attributes.friendly_name}"), although two services are checked`)
 check(app.state === 'off' && app.attributes.installed_version === app.attributes.latest_version, `no update yet: state "${app.state}", installed ${app.attributes.installed_version}, latest ${app.attributes.latest_version}`)
-check(/^stable@[0-9a-f]{12}$/.test(app.attributes.installed_version) && app.attributes.title === IMAGE, `versions are tag and short digest, and the title is the image: "${app.attributes.title}"`)
+check(/^stable@[0-9a-f]{12}, stable@[0-9a-f]{12}$/.test(app.attributes.installed_version), `the version lists the two checked services as tag and short digest, and not the opted-out one: "${app.attributes.installed_version}"`)
 check((app.attributes.supported_features & INSTALL) === 0, `with installs switched off, Home Assistant offers no Install (supported_features = ${app.attributes.supported_features})`)
 
 // 2. an update appears
 await publish(2)
 await engine.checkUpdates()
 const pending = await waitFor(async () => {
-  const s = await entity('app')
+  const s = await entity()
   return s?.state === 'on' ? s : null
 }, 'the update to show in Home Assistant')
 check(pending.attributes.latest_version !== pending.attributes.installed_version, `the state changes when an update appears: state "${pending.state}", installed ${pending.attributes.installed_version}, latest ${pending.attributes.latest_version}`)
+check(pending.attributes.release_summary === `Newer image for app (${IMAGE}), worker (${IMAGE})`, `Home Assistant says which services the update is for: "${pending.attributes.release_summary}"`)
 
 // 3. installs switched off: Home Assistant cannot install, and a hand-published command is ignored
 const refused = await install(app.entity_id)
 check(!refused.ok, `with installs switched off, Home Assistant refuses update.install (HTTP ${refused.status})`)
-const hand = await mqtt.connectAsync(BROKER)
 const commandsBefore = engine.activity.list().length
-await hand.publishAsync(t.command(name, 'app'), 'install')
+await hand.publishAsync(t.command(name), 'install')
 await sleep(3000)
 check(engine.activity.list().length === commandsBefore, 'with installs switched off, DockGUI ignores an install command published straight to the broker')
 
@@ -174,12 +193,12 @@ check(engine.activity.list().length === commandsBefore, 'with installs switched 
 await adapter.close()
 adapter = start(true)
 const offered = await waitFor(async () => {
-  const s = await entity('app')
+  const s = await entity()
   return s && (s.attributes.supported_features & INSTALL) === INSTALL ? s : null
 }, 'Home Assistant to offer Install')
 check(true, `with installs switched on, Home Assistant offers Install (supported_features = ${offered.attributes.supported_features})`)
 const others = await updates('dockgui-dev')
-check(others.length > 0 && others.every((s) => (s.attributes.supported_features & INSTALL) === 0), `a stack DockGUI does not manage (dockgui-dev, the helpers) has entities too, but no Install even with installs switched on: ${others.map((s) => `${s.entity_id}=${s.attributes.supported_features}`).join(', ')}`)
+check(others.length > 0 && others.every((s) => (s.attributes.supported_features & INSTALL) === 0), `a stack DockGUI does not manage (dockgui-dev, the helpers) has an entity too, but no Install even with installs switched on: ${others.map((s) => `${s.entity_id}=${s.attributes.supported_features}`).join(', ')}`)
 const birthSeen: string[] = []
 await hand.subscribeAsync('homeassistant/status')
 hand.on('message', (topic, payload) => void (topic === 'homeassistant/status' && birthSeen.push(payload.toString())))
@@ -187,26 +206,26 @@ const pressed = await install(app.entity_id)
 check(pressed.ok, `pressing Install in Home Assistant is accepted (HTTP ${pressed.status})`)
 let sawProgress = false
 const installed = await waitFor(async () => {
-  const s = await entity('app')
+  const s = await entity()
   if (s?.attributes.in_progress) sawProgress = true
   return s?.state === 'off' && s.attributes.installed_version === pending.attributes.latest_version ? s : null
 }, 'the update to be installed')
 const ranBy = engine.activity.list().filter((c) => c.stack === name && c.user === 'Home Assistant').map((c) => c.argv.slice(1, 4).join(' '))
 check(installed.state === 'off', `the Install button works: DockGUI ran [${ranBy.join('] [')}] and Home Assistant now shows installed ${installed.attributes.installed_version}, state "${installed.state}"`)
 check(sawProgress, 'Home Assistant showed the update as in progress while it ran')
-check((await entity('worker'))?.state === 'off', 'the other service of the stack was updated by the same run (an install updates the whole stack)')
+check(installed.attributes.release_summary === null || installed.attributes.release_summary === '', `after the install the note about newer images is gone (release_summary = ${JSON.stringify(installed.attributes.release_summary)})`)
 
 // 5. Home Assistant restarts: it announces itself and has the entities again afterwards
 await docker('compose', '-f', own, 'restart', 'homeassistant')
 await waitFor(() => birthSeen.includes('online'), 'Home Assistant to announce itself on homeassistant/status', 300_000)
 check(true, `Home Assistant announces itself with "online" on homeassistant/status after a restart (seen: ${birthSeen.join(', ')})`)
-await waitFor(async () => (await updates(name)).length >= 2, 'the entities to be back after the restart', 300_000)
-check((await entity('app'))?.state === 'off', 'after the restart the entities are there again with their state')
+await waitFor(async () => (await entity())?.state === 'off', 'the entity to be back after the restart', 300_000)
+check((await updates(name)).length === 1, 'after the restart the entity is there again with its state, and still the only one')
 
 // 6. the stack goes away
 await engine.remove(name, name, 'check')
 await waitFor(async () => (await devices()).length === 0, 'the device to disappear from Home Assistant')
-check((await updates(name)).length === 0, 'deleting the stack removes its device and entities from Home Assistant')
+check((await updates(name)).length === 0, 'deleting the stack removes its device and its entity from Home Assistant')
 
 await hand.endAsync()
 await adapter.close()

@@ -24,24 +24,24 @@ Mount the stacks folder at the same path inside the container as on the host. If
 
 All settings are environment variables in DockGUI's own compose file.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `DOCKGUI_STACKS_DIR` | `/opt/stacks` | Folder that holds one folder per stack |
-| `DOCKGUI_DATA_DIR` | `/data` | Session secret, and the admin password hash if set at first login |
-| `DOCKGUI_PORT` | `5080` | Port to listen on (plain HTTP; TLS is the reverse proxy's job) |
-| `DOCKGUI_PUBLIC_URL` | | The address people type. Required for OIDC |
-| `DOCKGUI_OIDC_ISSUER` | | Discovery URL of the provider. Setting it turns OIDC on |
-| `DOCKGUI_OIDC_CLIENT_ID` | | Required with the issuer |
-| `DOCKGUI_OIDC_CLIENT_SECRET` | | |
-| `DOCKGUI_OIDC_GROUP` | | If set, only members of this group get in |
-| `DOCKGUI_OIDC_GROUP_CLAIM` | `groups` | Claim the groups are read from |
-| `DOCKGUI_ADMIN_PASSWORD_HASH` | | Hash for the local admin; wins over one set at first login |
-| `DOCKGUI_HIDE_LOCAL_LOGIN` | `false` | Remove the local admin login. Needs OIDC |
-| `DOCKGUI_UPDATE_CHECK_HOURS` | `6` | How often the registries are asked whether images have changed, at most `596` (24 days). `0`: only on "Check now" |
-| `DOCKGUI_MQTT_URL` | | Address of an MQTT broker, `mqtt://host:1883` or `mqtts://…`. Setting it turns the Home Assistant integration on |
-| `DOCKGUI_MQTT_USERNAME` | | |
-| `DOCKGUI_MQTT_PASSWORD` | | |
-| `DOCKGUI_MQTT_INSTALL` | `false` | Let the Install button in Home Assistant update a stack |
+| Variable                      | Default       | Meaning                                                                                                           |
+|-------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------|
+| `DOCKGUI_STACKS_DIR`          | `/opt/stacks` | Folder that holds one folder per stack                                                                            |
+| `DOCKGUI_DATA_DIR`            | `/data`       | Session secret, and the admin password hash if set at first login                                                 |
+| `DOCKGUI_PORT`                | `5080`        | Port to listen on (plain HTTP; TLS is the reverse proxy's job)                                                    |
+| `DOCKGUI_PUBLIC_URL`          |               | The address people type. Required for OIDC                                                                        |
+| `DOCKGUI_OIDC_ISSUER`         |               | Discovery URL of the provider. Setting it turns OIDC on                                                           |
+| `DOCKGUI_OIDC_CLIENT_ID`      |               | Required with the issuer                                                                                          |
+| `DOCKGUI_OIDC_CLIENT_SECRET`  |               |                                                                                                                   |
+| `DOCKGUI_OIDC_GROUP`          |               | If set, only members of this group get in                                                                         |
+| `DOCKGUI_OIDC_GROUP_CLAIM`    | `groups`      | Claim the groups are read from                                                                                    |
+| `DOCKGUI_ADMIN_PASSWORD_HASH` |               | Hash for the local admin; wins over one set at first login                                                        |
+| `DOCKGUI_HIDE_LOCAL_LOGIN`    | `false`       | Remove the local admin login. Needs OIDC                                                                          |
+| `DOCKGUI_UPDATE_CHECK_HOURS`  | `6`           | How often the registries are asked whether images have changed, at most `596` (24 days). `0`: only on "Check now" |
+| `DOCKGUI_MQTT_URL`            |               | Address of an MQTT broker, `mqtt://host:1883` or `mqtts://…`. Setting it turns the Home Assistant integration on  |
+| `DOCKGUI_MQTT_USERNAME`       |               |                                                                                                                   |
+| `DOCKGUI_MQTT_PASSWORD`       |               |                                                                                                                   |
+| `DOCKGUI_MQTT_INSTALL`        | `false`       | Let the Install button in Home Assistant update a stack                                                           |
 
 Register `<public URL>/auth/oidc/callback` as the redirect address with the provider.
 
@@ -72,12 +72,13 @@ Logins kept in a credential store (`credsStore` in that file) cannot be read fro
 
 With `DOCKGUI_MQTT_URL` set, DockGUI announces itself to Home Assistant over MQTT. Nothing has to be configured in Home Assistant beyond its MQTT integration on the same broker.
 
-- Every stack becomes a device, and every service that is checked for updates an `update` entity on it.
-- The entity shows the installed and the latest version as tag and short digest, for example `2.13@1a2b3c4d5e6f`.
+- Every stack with a service that is checked for updates becomes a device with one `update` entity, named like the stack. It speaks for all checked services of the stack: it shows an update as soon as one of them has a newer image, and says which.
+- The entity shows the installed and the latest version as tag and short digest, for example `2.13@1a2b3c4d5e6f`, one per checked service.
 - Topics are under `dockgui/<docker host name>/`.
 - The Install button appears in Home Assistant only with `DOCKGUI_MQTT_INSTALL=true`. It updates the whole stack, like the Update button. It is off by default: with it on, anyone who can publish to the broker can trigger a pull and redeploy.
 - Stacks that DockGUI does not manage get a device too, but never an Install button.
 - If Home Assistant restarts, or DockGUI does, the entities come back by themselves. A stack that is deleted disappears from Home Assistant.
+- Version 0.1.1 made an entity per service. DockGUI removes those from Home Assistant by itself when a newer version first connects to the broker.
 
 ## Versions and releases
 

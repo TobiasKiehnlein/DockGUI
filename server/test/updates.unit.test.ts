@@ -399,52 +399,68 @@ describe('messages for Home Assistant', () => {
   const old = OLD.slice(7, 19)
   const neu = NEW.slice(7, 19)
 
-  it('announces one device per stack with an update entity per tracked service', () => {
+  const CONFIG = 'homeassistant/update/dockgui_nas_paperless/config'
+  const STATE = 'dockgui/nas/paperless/state'
+
+  it('announces one device per stack with one update entity for the whole stack', () => {
     const m = mqttMessages([stack()], o)
-    expect([...m.keys()]).toEqual(['homeassistant/device/dockgui_nas_paperless/config', 'dockgui/nas/paperless/webserver/state', 'dockgui/nas/paperless/db/state'])
-    expect(json(m, 'homeassistant/device/dockgui_nas_paperless/config')).toEqual({
+    expect([...m.keys()]).toEqual([CONFIG, STATE])
+    expect(json(m, CONFIG)).toEqual({
+      name: null, // the entity carries the name of the device, which is the stack
+      unique_id: 'dockgui_nas_paperless',
+      state_topic: STATE,
+      availability_topic: 'dockgui/nas/availability',
       dev: { ids: 'dockgui_nas_paperless', name: 'paperless', mf: 'DockGUI', mdl: 'Compose stack', cu: 'https://dockgui.example.com/stack/paperless' },
       o: { name: 'DockGUI', sw: '0.1.7', url: 'https://github.com/TobiasKiehnlein/DockGUI' },
-      availability_topic: 'dockgui/nas/availability',
-      cmps: {
-        webserver: { p: 'update', unique_id: 'dockgui_nas_paperless_webserver', name: 'webserver', title: 'ghcr.io/paperless-ngx/paperless-ngx:2.13', state_topic: 'dockgui/nas/paperless/webserver/state' },
-        db: { p: 'update', unique_id: 'dockgui_nas_paperless_db', name: 'db', title: 'postgres:16', state_topic: 'dockgui/nas/paperless/db/state' },
-      },
     })
   })
 
-  it('states the version in use and the latest one as tag and short digest', () => {
-    const m = mqttMessages([stack()], o)
-    expect(json(m, 'dockgui/nas/paperless/webserver/state')).toEqual({ installed_version: `2.13@${old}`, latest_version: `2.13@${neu}`, in_progress: false })
-    expect(json(m, 'dockgui/nas/paperless/db/state')).toEqual({ installed_version: `16@${old}`, latest_version: `16@${old}`, in_progress: false })
+  it('states the versions of every tracked service as tag and short digest, and names the services with a newer image', () => {
+    expect(json(mqttMessages([stack()], o), STATE)).toEqual({
+      installed_version: `2.13@${old}, 16@${old}`,
+      latest_version: `2.13@${neu}, 16@${old}`,
+      release_summary: 'Newer image for webserver (ghcr.io/paperless-ngx/paperless-ngx:2.13)',
+      in_progress: false,
+    })
+    const both = stack().services.slice(0, 2).map((s) => ({ ...s, update: { ...s.update!, status: 'available' as const, latest: NEW } }))
+    expect(json(mqttMessages([stack({ services: both })], o), STATE)).toMatchObject({
+      latest_version: `2.13@${neu}, 16@${neu}`,
+      release_summary: 'Newer image for webserver (ghcr.io/paperless-ngx/paperless-ngx:2.13), db (postgres:16)',
+    })
+  })
+
+  it('reads like a single version for a stack with one tracked service', () => {
+    expect(json(mqttMessages([stack({ services: stack().services.slice(0, 1) })], o), STATE)).toMatchObject({ installed_version: `2.13@${old}`, latest_version: `2.13@${neu}` })
+  })
+
+  it('keeps the summary within what Home Assistant takes', () => {
+    const many = Array.from({ length: 30 }, (_, i) => service(`service-number-${i}`, { status: 'available', image: 'nginx:alpine', detail: '', installed: OLD, latest: NEW, checkedAt: 1 }))
+    expect(json(mqttMessages([stack({ services: many })], o), STATE).release_summary.length).toBeLessThanOrEqual(255)
   })
 
   it('shows no update for a check that failed or has not run', () => {
     const failed = service('web', { status: 'failed', image: 'nginx:alpine', detail: 'No answer', installed: OLD, latest: null, checkedAt: 1 })
     const unchecked = service('api', { status: 'unchecked', image: 'nginx:alpine', detail: '', installed: OLD, latest: null, checkedAt: null })
     const m = mqttMessages([stack({ services: [failed, unchecked] })], o)
-    for (const name of ['web', 'api']) expect(json(m, `dockgui/nas/paperless/${name}/state`)).toEqual({ installed_version: `alpine@${old}`, latest_version: `alpine@${old}`, in_progress: false })
+    expect(json(m, STATE)).toEqual({ installed_version: `alpine@${old}, alpine@${old}`, latest_version: `alpine@${old}, alpine@${old}`, release_summary: '', in_progress: false })
   })
 
   it('offers no way to install unless that is switched on', () => {
-    const off = json(mqttMessages([stack()], o), 'homeassistant/device/dockgui_nas_paperless/config')
-    expect(JSON.stringify(off)).not.toContain('command_topic')
-    const on = json(mqttMessages([stack()], { ...o, install: true }), 'homeassistant/device/dockgui_nas_paperless/config')
-    expect(on.cmps.webserver).toMatchObject({ command_topic: 'dockgui/nas/paperless/webserver/install', payload_install: 'install' })
-    expect(on.cmps.db.command_topic).toBe('dockgui/nas/paperless/db/install')
+    expect(JSON.stringify(json(mqttMessages([stack()], o), CONFIG))).not.toContain('command_topic')
+    expect(json(mqttMessages([stack()], { ...o, install: true }), CONFIG)).toMatchObject({ command_topic: 'dockgui/nas/paperless/install', payload_install: 'install' })
   })
 
   it('never offers install for a stack DockGUI cannot update', () => {
-    const cmps = (s: Stack) => JSON.stringify(json(mqttMessages([s], { ...o, install: true }), 'homeassistant/device/dockgui_nas_paperless/config').cmps)
-    expect(cmps(stack({ managed: false }))).not.toContain('command_topic') // external: no compose file
-    expect(cmps(stack({ self: true, deployedAs: 'swarm' }))).not.toContain('command_topic')
-    expect(cmps(stack({ self: true }))).toContain('command_topic') // its own stack as a Compose project can update itself
+    const config = (s: Stack) => JSON.stringify(json(mqttMessages([s], { ...o, install: true }), CONFIG))
+    expect(config(stack({ managed: false }))).not.toContain('command_topic') // external: no compose file
+    expect(config(stack({ self: true, deployedAs: 'swarm' }))).not.toContain('command_topic')
+    expect(config(stack({ self: true }))).toContain('command_topic') // its own stack as a Compose project can update itself
   })
 
   it('says when an update is running, and names swarm stacks as such', () => {
     const m = mqttMessages([stack({ updating: true, deployedAs: 'swarm' })], { ...o, publicUrl: null })
-    expect(json(m, 'dockgui/nas/paperless/webserver/state').in_progress).toBe(true)
-    expect(json(m, 'homeassistant/device/dockgui_nas_paperless/config').dev).toEqual({ ids: 'dockgui_nas_paperless', name: 'paperless', mf: 'DockGUI', mdl: 'Swarm stack' })
+    expect(json(m, STATE).in_progress).toBe(true)
+    expect(json(m, CONFIG).dev).toEqual({ ids: 'dockgui_nas_paperless', name: 'paperless', mf: 'DockGUI', mdl: 'Swarm stack' })
   })
 
   it('announces nothing for a stack without a tracked service', () => {
@@ -455,8 +471,9 @@ describe('messages for Home Assistant', () => {
   it('keeps names safe for topics and IDs, and keeps hosts apart', () => {
     const t = topics('my nas.local')
     expect(t.base).toBe('dockgui/my_nas_local')
-    expect(t.discovery('home-assistant')).toBe('homeassistant/device/dockgui_my_nas_local_home-assistant/config')
-    expect(t.state('a', 'web.v2')).toBe('dockgui/my_nas_local/a/web_v2/state')
-    expect(topics('other').state('a', 'web')).not.toBe(topics('nas').state('a', 'web'))
+    expect(t.discovery('home-assistant')).toBe('homeassistant/update/dockgui_my_nas_local_home-assistant/config')
+    expect(t.state('web.v2')).toBe('dockgui/my_nas_local/web_v2/state')
+    expect(t.command('web.v2')).toBe('dockgui/my_nas_local/web_v2/install')
+    expect(topics('other').state('a')).not.toBe(topics('nas').state('a'))
   })
 })

@@ -34,7 +34,7 @@ The design behind this list is in [docs/design.md](docs/design.md).
 - [x] Digest comparison on a schedule, plus "check now"
 - [x] Skip rules and the `dockgui.update-check=false` label
 - [x] Badges with a pull-and-redeploy button
-- [x] MQTT with Home Assistant auto-discovery: one device per stack, one `update` entity per service
+- [x] MQTT with Home Assistant auto-discovery: one device per stack, with one `update` entity for the whole stack
 - [x] Optional "Install" from Home Assistant, off by default
 
 ## Wanted later

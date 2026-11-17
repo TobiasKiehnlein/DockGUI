@@ -241,20 +241,21 @@ For every service that runs something, the digest of the image in use is compare
 ### Home Assistant
 
 - MQTT auto-discovery, with no YAML needed on the Home Assistant side.
-- One device per stack, one `update` entity per service. Topics live under `dockgui/`.
+- One device per stack, with one `update` entity for the whole stack. An entity per service was built first and dropped: it cluttered Home Assistant, and a stack that needs two update entities is better split into two stacks. Topics live under `dockgui/`.
 - The "Install" button in Home Assistant triggers pull-and-redeploy only when enabled by env var. It is off by default, because anyone who can publish to the broker could otherwise trigger deploys.
 
 How it is built:
 
 - MQTT is off unless a broker address is configured.
 - Topics are `dockgui/<host>/…`, and devices are `dockgui_<host>_<stack>`, where `<host>` is the name of the machine Docker runs on. Two DockGUIs can share a broker, and the IDs survive a new DockGUI container. They change if the Docker host is renamed.
-- A service gets an entity if it is tracked: not for pinned, locally built or opted-out services, nor for a service that runs nothing. A stack without entities has no device. External stacks are included.
-- The versions Home Assistant shows are the tag and the first twelve hex digits of the digest, for example `2.13@1a2b3c4d5e6f`. Home Assistant offers an update whenever installed and latest differ, so after a failed check, or before the first one, latest is set to the installed version.
+- The entity speaks for the tracked services of its stack: not for pinned, locally built or opted-out services, nor for a service that runs nothing. A stack without a tracked service has no entity and no device. External stacks are included.
+- The versions Home Assistant shows are the tag and the first twelve hex digits of the digest, for example `2.13@1a2b3c4d5e6f`, one per tracked service, joined with commas. Home Assistant offers an update whenever installed and latest differ, so for a service whose check failed, or has not run yet, latest is set to the installed version. `release_summary` names the services that have a newer image, cut to the 255 characters Home Assistant takes, and is sent empty when there is none, because Home Assistant keeps the last one otherwise.
 - Availability is one topic per DockGUI, `dockgui/<host>/availability`, with a last will of `offline`.
 - When Home Assistant announces `online` on `homeassistant/status`, everything is sent again.
-- Messages are retained. When a stack or service disappears, its discovery and state messages are cleared, which removes the device from Home Assistant. Leftovers of an earlier run are cleared on connect, but never while Docker is not answering, because then the stack list is incomplete.
+- Messages are retained. When a stack disappears, or loses its last tracked service, its discovery and state messages are cleared, which removes the device from Home Assistant. Leftovers of an earlier run are cleared on connect, but never while Docker is not answering, because then the stack list is incomplete.
+- Version 0.1.1 announced each stack on `homeassistant/device/<id>/config` with an entity and a state topic per service. Those messages count as leftovers and are cleared on connect, which removes the old entities from Home Assistant.
 - Install: only when switched on does the discovery message carry a `command_topic`, and without one Home Assistant offers no Install. DockGUI ignores install commands when the setting is off, whoever publishes them, and ignores retained ones always.
-- An install updates the whole stack, because that is what the Update button does. While it runs, every entity of the stack reports `in_progress`. The command shows in the activity drawer as triggered by "Home Assistant".
+- An install updates the whole stack, because that is what the Update button does. While it runs, the entity reports `in_progress`. The command shows in the activity drawer as triggered by "Home Assistant".
 - Install is offered only for stacks DockGUI can update: not for external stacks.
 
 ## Milestones
@@ -304,7 +305,7 @@ What the mockup does not show follows the same language: dialogs and the activit
 - Tests run with a Docker config of their own (`.dev/docker-config`): the developer's contexts and CLI plugins, but no credential store. They pull only public images, and so neither depend on registry logins nor hand them to a swarm through `--with-registry-auth`.
 - Update checks are tested against a registry in a container (`dev/compose.yaml`, `localhost:5980`, no login). The tests build tiny images, push them there, and move a tag inside the registry the way a publisher would, so the local copy stays as it was. The registry client's login paths (Basic, Bearer token, refusal, rate limit, time limit) are unit-tested against a stand-in server in the test process.
 - A check covers every image in use on the machine, so a test run also sends anonymous `HEAD` requests to the public registries of whatever else is running there. It uses no logins and pulls nothing.
-- MQTT is tested against a broker in a container (`dev/compose.yaml`, `localhost:1884`, no login): the exact messages, the clean-up of leftovers, the resend on Home Assistant's birth message, and the install command with the setting off and on.
+- MQTT is tested against a broker in a container (`dev/compose.yaml`, `localhost:1884`, no login): the exact messages, the clean-up of leftovers including those of version 0.1.1, the resend on Home Assistant's birth message, and the install command with the setting off and on.
 - Home Assistant itself is not part of `pnpm test`. `pnpm ha-check` (`server/test/ha-check`) starts a fresh Home Assistant and a broker in containers, sets that Home Assistant up, runs DockGUI's engine and MQTT code against it, reads the result back through Home Assistant's API and removes the containers again. It pulls the Home Assistant image, about 2 GB, and takes a few minutes. Run it after a change to the MQTT messages, and when a Home Assistant release changes MQTT discovery.
 
 ## To verify while building
@@ -343,26 +344,27 @@ Accepted. Settled on 2026-11-13 with real deploys to a one-node swarm on Docker 
 
 ### Home Assistant MQTT discovery for `update` entities
 
-Settled on 2026-11-16 against a real Home Assistant 2026.11.1 in a container on Docker Desktop, on a Mosquitto 2 broker, with DockGUI's engine and MQTT code publishing a real stack from the test registry. `pnpm ha-check` repeats the check (see "Development and tests"). The format is from the [MQTT update](https://www.home-assistant.io/integrations/update.mqtt/) and [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/) pages.
+Settled on 2026-11-16 against a real Home Assistant 2026.11.1, and again on 2026-11-17 against 2026.11.2 after the change to one entity per stack, in a container on Docker Desktop, on a Mosquitto 2 broker, with DockGUI's engine and MQTT code publishing a real stack from the test registry. `pnpm ha-check` repeats the check (see "Development and tests"). The format is from the [MQTT update](https://www.home-assistant.io/integrations/update.mqtt/) and [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/) pages.
 
-- One discovery message per stack on `homeassistant/device/<id>/config`, with `dev` (needs `ids`), `o` (origin, required) and `cmps`. Each component needs `p: "update"` and a `unique_id`.
-- State is JSON on the entity's `state_topic`: `installed_version` (required), and optionally `latest_version`, `title`, `release_summary`, `release_url`, `entity_picture`, `in_progress`, `update_percentage`. DockGUI sends the first two and `in_progress`; `title` goes in the discovery message.
+- One discovery message per stack on `homeassistant/update/<id>/config`: the entity's own settings (`unique_id`, `state_topic`, and `name: null`, which names the entity like its device), with `dev` (needs `ids`) and `o` (origin). Version 0.1.1 used `homeassistant/device/<id>/config` with one component per service under `cmps`.
+- State is JSON on the entity's `state_topic`: `installed_version` (required), and optionally `latest_version`, `title`, `release_summary`, `release_url`, `entity_picture`, `in_progress`, `update_percentage`. DockGUI sends the first two, `release_summary` and `in_progress`.
 - **What makes the Install button appear: the `command_topic`.** Without it the entity has `supported_features` 4 (progress only), Home Assistant shows no Install button, and calling `update.install` on it is refused. With it the value is 5 (install and progress), and pressing Install publishes `payload_install` to that topic. `payload_install` has no default, so it is set.
 - Sending the discovery message again with or without `command_topic` changes the existing entity in place. That is how the setting takes effect after a restart of DockGUI.
-- To remove a device, publish an empty retained payload to its discovery topic. Its entities go with it.
+- To remove an entity, publish an empty retained payload to its discovery topic. Its device goes with it once it has no entity left.
 - Home Assistant announces itself with `online` on `homeassistant/status` when it starts; DockGUI sends everything again when that arrives.
 - Availability: `availability_topic` with `online` and `offline`.
 
 What was seen in Home Assistant:
 
 - The stack as a device with DockGUI as manufacturer, "Compose stack" as model and a link back to the stack's page.
-- One `update` entity per checked service, named `<stack> <service>`, and none for a service with the opt-out label.
-- The entity going from `off` to `on` when a newer image was pushed and checked, with the two versions as DockGUI sent them.
+- One `update` entity for the whole stack, named like the stack (`update.<stack>`), although two of its services are checked. The service with the opt-out label is not in its version.
+- The entity going from `off` to `on` when a newer image was pushed and checked, with the two versions as DockGUI sent them, and the services it is for in `release_summary`.
+- An upgrade from version 0.1.1: Home Assistant had the stack as a device with an entity per service; after DockGUI connected, those entities were gone and the device had the one new entity.
 - With installs off: no Install, `update.install` refused, and an `install` published straight to the command topic ignored by DockGUI.
-- With installs on: Install runs `compose pull` and `compose up -d` through the normal command runner as "Home Assistant", the entity shows the update in progress while it runs, and afterwards installed and latest agree again for every service of the stack.
-- A stack DockGUI does not manage has entities but no Install, also with installs on.
-- After a restart of Home Assistant the entities are back with their state.
-- Deleting the stack removes its device and entities.
+- With installs on: Install runs `compose pull` and `compose up -d` through the normal command runner as "Home Assistant", the entity shows the update in progress while it runs, and afterwards installed and latest agree again and `release_summary` is empty.
+- A stack DockGUI does not manage has an entity but no Install, also with installs on.
+- After a restart of Home Assistant the entity is back with its state.
+- Deleting the stack removes its device and its entity.
 
 A broker that wants a user name and password was checked by hand with a Mosquitto container: the right login connects and announces the devices, a wrong one is refused and reported without the password, and the password is in no message.
 

@@ -229,6 +229,9 @@ describe('Home Assistant over MQTT', () => {
   const node = `test-${id}` // keeps this run's topics apart from anything else on the broker
   const t = topics(node)
   const discovery = t.discovery(name)
+  // What version 0.1.1 announced for a stack: a device with an entity and a state per service.
+  const legacyDevice = `homeassistant/device/${t.device(name)}/config`
+  const legacyState = `${t.base}/${name}/app/state`
   const BROKER = 'mqtt://localhost:1884'
   let watcher: mqtt.MqttClient
   const latest = new Map<string, string>() // newest payload per topic
@@ -244,11 +247,14 @@ describe('Home Assistant over MQTT', () => {
       latest.set(topic, payload.toString())
       log.push({ topic, payload: payload.toString() })
     })
-    // Leftovers of an earlier run: a device and a state of a stack that is gone, and a stale command.
-    await publish(t.discovery('gone'), JSON.stringify({ dev: { ids: t.device('gone') } }), true)
-    await publish(t.state('gone', 'web'), '{"installed_version":"x"}', true)
-    await publish(t.command(name, 'app'), 'install', true)
-    await watcher.subscribeAsync([`${t.base}/#`, 'homeassistant/device/+/config'], { qos: 1 })
+    // Leftovers of an earlier run: an entity and a state of a stack that is gone, a stale command,
+    // and this stack as version 0.1.1 announced it.
+    await publish(t.discovery('gone'), JSON.stringify({ unique_id: t.device('gone') }), true)
+    await publish(t.state('gone'), '{"installed_version":"x"}', true)
+    await publish(t.command(name), 'install', true)
+    await publish(legacyDevice, JSON.stringify({ dev: { ids: t.device(name) }, cmps: { app: { p: 'update', unique_id: `${t.device(name)}_app`, state_topic: legacyState } } }), true)
+    await publish(legacyState, '{"installed_version":"x"}', true)
+    await watcher.subscribeAsync([`${t.base}/#`, 'homeassistant/update/+/config', 'homeassistant/device/+/config'], { qos: 1 })
   })
   afterAll(async () => {
     await adapter?.close().catch(() => {})
@@ -257,34 +263,41 @@ describe('Home Assistant over MQTT', () => {
     await watcher?.endAsync()
   })
 
-  it('announces the stack as a device with an update entity per tracked service', async () => {
+  it('announces the stack as a device with one update entity', async () => {
     start(false)
     await waitFor(() => latest.get(t.availability) === 'online' && latest.get(discovery), 15_000)
-    const device = json(discovery)
-    expect(device.dev).toEqual({ ids: t.device(name), name, mf: 'DockGUI', mdl: 'Compose stack' })
-    expect(device.availability_topic).toBe(t.availability)
-    expect(Object.keys(device.cmps).sort()).toEqual(['app', 'ghost']) // not the pinned, opted-out or locally built ones
-    expect(device.cmps.app).toEqual({ p: 'update', unique_id: `${t.device(name)}_app`, name: 'app', title: APP, state_topic: t.state(name, 'app') })
+    expect(json(discovery)).toEqual({
+      name: null,
+      unique_id: t.device(name),
+      state_topic: t.state(name),
+      availability_topic: t.availability,
+      dev: { ids: t.device(name), name, mf: 'DockGUI', mdl: 'Compose stack' },
+      o: { name: 'DockGUI', sw: 'test', url: 'https://github.com/TobiasKiehnlein/DockGUI' },
+    })
   })
 
-  it('states the versions: an update for the tag that moved, none for the check that failed', async () => {
-    const app = await waitFor(() => json(t.state(name, 'app')), 15_000)
-    expect(app.installed_version).toMatch(/^stable@[0-9a-f]{12}$/)
-    expect(app.latest_version).toMatch(/^stable@[0-9a-f]{12}$/)
-    expect(app.latest_version).not.toBe(app.installed_version) // revision 3 is in the registry
-    expect(app.in_progress).toBe(false)
-    const ghost = await waitFor(() => json(t.state(name, 'ghost')), 15_000)
-    expect(ghost.latest_version).toBe(ghost.installed_version)
+  it('states the versions of the tracked services: an update for the tag that moved, none for the check that failed', async () => {
+    const state = await waitFor(() => json(t.state(name)), 15_000)
+    // app and ghost, not the pinned, opted-out or locally built ones
+    const [app, ghost, ...more] = state.installed_version.split(', ')
+    const [appLatest, ghostLatest] = state.latest_version.split(', ')
+    expect(more).toEqual([])
+    expect(app).toMatch(/^stable@[0-9a-f]{12}$/)
+    expect(appLatest).toMatch(/^stable@[0-9a-f]{12}$/)
+    expect(appLatest).not.toBe(app) // revision 3 is in the registry
+    expect(ghostLatest).toBe(ghost)
+    expect(state.release_summary).toBe(`Newer image for app (${APP})`)
+    expect(state.in_progress).toBe(false)
   })
 
-  it('clears what an earlier run left on the broker', async () => {
-    await waitFor(() => latest.get(t.discovery('gone')) === '' && latest.get(t.state('gone', 'web')) === '' && latest.get(t.command(name, 'app')) === '', 15_000)
+  it('clears what an earlier run left on the broker, and the entities per service of version 0.1.1', async () => {
+    await waitFor(() => [t.discovery('gone'), t.state('gone'), t.command(name), legacyDevice, legacyState].every((topic) => latest.get(topic) === ''), 15_000)
   })
 
   it('offers no install, and ignores install commands, while that is switched off', async () => {
     expect(JSON.stringify(json(discovery))).not.toContain('command_topic')
     const before = lastId()
-    await publish(t.command(name, 'app'), 'install')
+    await publish(t.command(name), 'install')
     await sleep(2500)
     expect(engine.activity.list().filter((c) => c.id > before)).toEqual([])
     expect((await stack())!.updating).toBe(false)
@@ -295,7 +308,7 @@ describe('Home Assistant over MQTT', () => {
     const before = count()
     await publish('homeassistant/status', 'online')
     await waitFor(() => count() > before, 15_000)
-    expect(json(discovery).cmps.app.unique_id).toBe(`${t.device(name)}_app`)
+    expect(json(discovery).unique_id).toBe(t.device(name))
   })
 
   it('says offline when DockGUI stops', async () => {
@@ -306,27 +319,28 @@ describe('Home Assistant over MQTT', () => {
 
   it('with installs switched on: offers install, and an install command updates the stack', async () => {
     start(true)
-    await waitFor(() => json(discovery)?.cmps?.app?.command_topic, 15_000)
-    expect(json(discovery).cmps.app).toMatchObject({ command_topic: t.command(name, 'app'), payload_install: 'install' })
+    await waitFor(() => json(discovery)?.command_topic, 15_000)
+    expect(json(discovery)).toMatchObject({ command_topic: t.command(name), payload_install: 'install' })
 
     let before = lastId()
-    await publish(t.command(name, 'app'), 'reboot') // not the install payload
+    await publish(t.command(name), 'reboot') // not the install payload
     await sleep(1500)
     expect(engine.activity.list().filter((c) => c.id > before)).toEqual([])
 
     await push(GHOST, 2, '--provenance=false') // the tag that went missing is back, so the whole stack can be pulled
     before = lastId()
     log.length = 0
-    await publish(t.command(name, 'app'), 'install')
+    await publish(t.command(name), 'install')
     const pull = await finished('compose pull', before)
     expect(pull).toMatchObject({ exitCode: 0, user: 'Home Assistant' })
     expect((await finished('compose up', before)).exitCode).toBe(0)
-    await waitFor(() => {
-      const app = json(t.state(name, 'app'))
-      return app && app.latest_version === app.installed_version && app.in_progress === false
+    const after = await waitFor(() => {
+      const state = json(t.state(name))
+      return state && state.latest_version === state.installed_version && state.in_progress === false && state
     }, 30_000)
+    expect(after.release_summary).toBe('')
     // Home Assistant saw the update running
-    expect(log.some((m) => m.topic === t.state(name, 'app') && m.payload.includes('"in_progress":true'))).toBe(true)
+    expect(log.some((m) => m.topic === t.state(name) && m.payload.includes('"in_progress":true'))).toBe(true)
     expect((await updateOf('app'))!.status).toBe('current')
   }, 120_000)
 
@@ -334,6 +348,6 @@ describe('Home Assistant over MQTT', () => {
     const before = lastId()
     await engine.remove(name, name, 'tester')
     await finished('rm -r', before)
-    await waitFor(() => latest.get(discovery) === '' && latest.get(t.state(name, 'app')) === '' && latest.get(t.state(name, 'ghost')) === '', 30_000)
+    await waitFor(() => latest.get(discovery) === '' && latest.get(t.state(name)) === '', 30_000)
   }, 90_000)
 })
