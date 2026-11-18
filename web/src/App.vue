@@ -2,9 +2,10 @@
 import { computed, watch, watchEffect } from 'vue'
 import ActivityDrawer from './components/ActivityDrawer.vue'
 import Login from './components/Login.vue'
+import ObjectsPage from './components/ObjectsPage.vue'
 import Sidebar from './components/Sidebar.vue'
 import StackDetail from './components/StackDetail.vue'
-import { auth, go, loadAuth, path, selectedName, stacks } from './state.ts'
+import { auth, go, loadAuth, page, path, selectedName, stacks } from './state.ts'
 
 void loadAuth()
 
@@ -25,7 +26,8 @@ watchEffect(() => {
     <Login v-if="!auth.user" />
     <div v-else class="app">
       <Sidebar />
-      <StackDetail v-if="stack" :key="stack.name" :stack="stack" />
+      <ObjectsPage v-if="page" :key="page" :kind="page" />
+      <StackDetail v-else-if="stack" :key="stack.name" :stack="stack" />
       <main v-else class="detail place-content-center text-center">
         <template v-if="stacks">
           <h1 class="m-0 text-2xl font-medium">{{ selectedName ? `There is no stack called “${selectedName}”` : 'No stack selected' }}</h1>

@@ -3,7 +3,7 @@ import { createTRPCClient, httpBatchLink, httpSubscriptionLink, splitLink, type 
 import { observable } from '@trpc/server/observable'
 import type { AppRouter } from 'dockgui-server'
 
-export type { ActivityEvent, Command, Instance, LogLine, Mode, Service, Stack, User, Validation } from 'dockgui-server'
+export type { ActivityEvent, Command, Holder, Image, Instance, LogLine, Mode, Network, PruneKind, Service, Stack, Usage, User, Validation, Volume } from 'dockgui-server'
 
 /** Only `local` exists today. */
 export const HOST = 'local' as const

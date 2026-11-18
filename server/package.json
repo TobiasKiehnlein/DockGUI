@@ -9,7 +9,8 @@
     "dev": "DOCKER_CONTEXT=desktop-linux node --env-file=../dev/dev.env --watch src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "ha-check": "node test/ha-check/check.ts"
+    "ha-check": "node test/ha-check/check.ts",
+    "prune-check": "node test/prune-check/check.ts"
   },
   "dependencies": {
     "@trpc/server": "^11.28.0",

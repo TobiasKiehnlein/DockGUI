@@ -809,7 +809,89 @@
     color: var(--faint);
   }
 
+  /* ---------- images, volumes, networks (not in the mockup: its cards, rows and pills, reused) ---------- */
+  .places {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .places svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  /* as tall as its list: the page scrolls, not the card */
+  .objects {
+    flex: none;
+  }
+  .obj-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 6px;
+  }
+  /* name, used by, size or subnet, created, remove */
+  .obj-row {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 2fr) 7.5rem 32px;
+    align-items: center;
+    gap: 2px 16px;
+    padding: 9px 16px;
+    border-top: 1px solid var(--line);
+    font-size: 13.5px;
+  }
+  .obj-row.head {
+    padding-block: 6px;
+    border-top: 0;
+    font-size: 12px;
+    color: var(--faint);
+  }
+  .obj-name {
+    min-width: 0;
+    font: 12.5px var(--mono);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .obj-notes,
+  .obj-users,
+  .obj-user {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-width: 0;
+  }
+  .obj-notes {
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .obj-user {
+    flex-basis: 100%; /* one user per line */
+  }
+  /* on a wide page its two parts are columns of the row */
+  .obj-meta {
+    display: contents;
+  }
+
   @media (max-width: 900px) {
+    .obj-row {
+      grid-template-columns: minmax(0, 1fr) 32px;
+    }
+    .obj-row.head {
+      display: none;
+    }
+    .obj-row > * {
+      grid-column: 1;
+    }
+    .obj-row > button {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    .obj-meta {
+      display: flex;
+      gap: 12px;
+    }
     .app {
       grid-template-columns: 1fr;
       height: auto;

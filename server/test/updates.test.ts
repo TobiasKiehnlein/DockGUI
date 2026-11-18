@@ -24,6 +24,7 @@ const name = `dgu-${id}`
 const REGISTRY = 'localhost:5980'
 const APP = `${REGISTRY}/${name}/app:stable`
 const GHOST = `${REGISTRY}/${name}/ghost:stable`
+const MINE = `dockgui.test=${name}` // a label on every image this run builds, to find them all again at the end
 const ACCEPT = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
 
 /** What the registry has under a tag right now. */
@@ -40,7 +41,7 @@ const registryDigest = async (image: string) => {
 async function push(image: string, revision: number, ...flags: string[]) {
   const context = path.join(root, 'context')
   await fs.mkdir(context, { recursive: true })
-  await fs.writeFile(path.join(context, 'Dockerfile'), `FROM busybox:stable\nLABEL revision=${revision}\n`)
+  await fs.writeFile(path.join(context, 'Dockerfile'), `FROM busybox:stable\nLABEL revision=${revision} ${MINE}\n`)
   // Build and push under a tag of its own, then point the real tag at it inside the registry.
   const [repo, tag] = image.slice(REGISTRY.length + 1).split(':')
   const staging = `${REGISTRY}/${repo}:build-${revision}`
@@ -89,9 +90,10 @@ beforeAll(async () => {
 afterAll(async () => {
   engine?.close()
   await docker('compose', '-p', name, 'down', '--timeout', '1').catch(() => {})
-  // Only what this run made: its images from the test registry, and the one it built.
-  const mine = (await docker('image', 'ls', '--format', '{{.Repository}}:{{.Tag}}@{{.ID}}')).split('\n').filter((line) => line.startsWith(`${REGISTRY}/${name}/`) || line.startsWith(`${name}-built:`))
-  for (const line of mine) await docker('image', 'rm', '-f', line.split('@')[1]!).catch(() => {})
+  // Only what this run made, found by its label rather than by name: when a pull moves a tag on,
+  // Docker keeps the image the containers were running as a dangling one, which has no name left.
+  const mine = (await docker('image', 'ls', '--all', '--quiet', '--no-trunc', '--filter', `label=${MINE}`)).split('\n').filter(Boolean)
+  for (const image of new Set(mine)) await docker('image', 'rm', '-f', image).catch(() => {})
   await fs.rm(root, { recursive: true, force: true })
 }, 120_000)
 
@@ -105,7 +107,7 @@ describe('update checks against a registry', () => {
     await push(GHOST, 1, '--provenance=false') // a single manifest
     await engine.create(name, 'compose')
     await fs.mkdir(path.join(stacksDir, name, 'built'))
-    await fs.writeFile(path.join(stacksDir, name, 'built', 'Dockerfile'), 'FROM busybox:stable\n')
+    await fs.writeFile(path.join(stacksDir, name, 'built', 'Dockerfile'), `FROM busybox:stable\nLABEL ${MINE}\n`)
     engine.onChange((s) => snapshots.push(s))
     const before = lastId()
     expect((await engine.deploy(name, { compose: composeFile(v1), env: '' }, 'tester')).validation.ok).toBe(true)

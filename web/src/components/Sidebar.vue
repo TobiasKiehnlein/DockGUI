@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { LogOut } from '@lucide/vue'
+import { Box, HardDrive, LogOut, Network } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { api, HOST, messageOf, type Mode, type Stack } from '@/api.ts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ago } from '@/lib/text.ts'
-import { auth, go, host, loadAuth, now, reconnecting, selectedName, stackPath, stacks, updatesFor } from '@/state.ts'
+import { auth, go, host, loadAuth, now, page, PAGES, reconnecting, selectedName, stackPath, stacks, updatesFor } from '@/state.ts'
+
+// The pages about the host itself, below the stacks.
+const PLACE = { images: { name: 'Images', icon: Box }, volumes: { name: 'Volumes', icon: HardDrive }, networks: { name: 'Networks', icon: Network } }
 
 const filter = ref('')
 const matching = (managed: boolean) =>
@@ -75,6 +78,12 @@ const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial'
       </template>
       <li v-if="stacks && !managed.length && !external.length" class="group">{{ filter ? 'No stack matches.' : 'No stacks yet. Create one with +.' }}</li>
     </ul>
+
+    <nav class="places" aria-label="On this host">
+      <a v-for="p in PAGES" :key="p" class="stack" :href="`/${p}`" :aria-current="page === p ? 'page' : undefined" @click.prevent="go(`/${p}`)">
+        <component :is="PLACE[p].icon" /><span class="name">{{ PLACE[p].name }}</span>
+      </a>
+    </nav>
 
     <p v-if="stacks" class="checks">
       <span v-if="host.updates.checking">Checking for updates…</span>

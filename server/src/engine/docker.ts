@@ -4,6 +4,7 @@ import http from 'node:http'
 import type { Duplex } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
 import type { Container, LocalImage, Mount, SwarmNode, SwarmService, SwarmTask } from './model.ts'
+import type { BuildCacheDf, ImageDf, RawImage, RawNetwork, RawVolume, VolumeDf } from './objects.ts'
 
 export type RawLine = { ts: string; text: string; err: boolean }
 export type DockerClient = ReturnType<typeof createDocker>
@@ -69,16 +70,15 @@ async function failure(res: http.IncomingMessage): Promise<Error> {
  * returns, as seen with a container looping in "Restarting") would hang its caller for good.
  */
 export function createDocker(socketPath: string, timeoutMs = 10_000) {
-  const late = (method: string, path: string) =>
-    new Error(`Docker did not answer ${method} ${path.split('?')[0]} within ${timeoutMs / 1000} s`)
+  const late = (method: string, path: string, limit = timeoutMs) => new Error(`Docker did not answer ${method} ${path.split('?')[0]} within ${limit / 1000} s`)
 
   /** Resolves when the response starts. Streams (events, logs) are then left open for as long as they run. */
-  function request(method: string, path: string, opts: { body?: unknown; signal?: AbortSignal } = {}) {
+  function request(method: string, path: string, opts: { body?: unknown; signal?: AbortSignal; limit?: number } = {}) {
     return new Promise<http.IncomingMessage>((resolve, reject) => {
       const payload = opts.body === undefined ? undefined : JSON.stringify(opts.body)
       const headers = payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}
       const req = http.request({ socketPath, method, path, headers, signal: opts.signal })
-      const silence = setTimeout(() => req.destroy(late(method, path)), timeoutMs)
+      const silence = setTimeout(() => req.destroy(late(method, path, opts.limit)), opts.limit ?? timeoutMs)
       req.on('response', (res) => {
         clearTimeout(silence)
         if (res.statusCode! < 400) resolve(res)
@@ -93,15 +93,16 @@ export function createDocker(socketPath: string, timeoutMs = 10_000) {
   }
 
   /** A whole answer, headers and body, inside the time limit. */
-  async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const deadline = AbortSignal.timeout(timeoutMs)
+  async function json<T>(method: string, path: string, body?: unknown, limit = timeoutMs): Promise<T> {
+    const deadline = AbortSignal.timeout(limit)
     try {
-      const out = await text(await request(method, path, { body, signal: deadline }))
+      const out = await text(await request(method, path, { body, signal: deadline, limit }))
       return (out ? JSON.parse(out) : undefined) as T
     } catch (e) {
-      throw deadline.aborted ? late(method, path) : e
+      throw deadline.aborted ? late(method, path, limit) : e
     }
   }
+  const filtered = (filters: object) => `filters=${encodeURIComponent(JSON.stringify(filters))}`
 
   const inspect = (id: string) =>
     json<{ Id: string; Config: { Tty: boolean; Image: string }; Mounts?: Mount[] }>('GET', `/containers/${encodeURIComponent(id)}/json`)
@@ -112,10 +113,25 @@ export function createDocker(socketPath: string, timeoutMs = 10_000) {
 
     /** About the daemon: its host's name, its place in a swarm, and the registries it talks to without TLS. */
     async info() {
-      const info = await json<{ Name?: string; Swarm?: { NodeID?: string }; RegistryConfig?: { IndexConfigs?: Record<string, { Secure?: boolean }> } }>('GET', '/info')
+      const info = await json<{ Name?: string; Swarm?: { NodeID?: string; LocalNodeState?: string }; RegistryConfig?: { IndexConfigs?: Record<string, { Secure?: boolean }> } }>('GET', '/info')
       const insecure = Object.entries(info.RegistryConfig?.IndexConfigs ?? {}).filter(([, c]) => c.Secure === false).map(([host]) => host)
-      return { name: info.Name ?? '', nodeId: info.Swarm?.NodeID ?? '', insecureRegistries: insecure }
+      // "inactive" is the only state in which the host is certainly in no swarm; a version that does not say counts as none.
+      return { name: info.Name ?? '', nodeId: info.Swarm?.NodeID ?? '', inSwarm: (info.Swarm?.LocalNodeState ?? 'inactive') !== 'inactive', insecureRegistries: insecure }
     },
+
+    /** Every image, with whether Docker calls it dangling. Its two image stores do not agree on what that is, so Docker is asked. */
+    async images(): Promise<RawImage[]> {
+      const [all, dangling] = await Promise.all([json<Omit<RawImage, 'dangling'>[]>('GET', '/images/json'), json<{ Id: string }[]>('GET', `/images/json?${filtered({ dangling: ['true'] })}`)])
+      const ids = new Set(dangling.map((i) => i.Id))
+      return all.map((i) => ({ ...i, dangling: ids.has(i.Id) }))
+    },
+    volumes: async () => (await json<{ Volumes?: RawVolume[] | null }>('GET', '/volumes')).Volumes ?? [],
+    networks: () => json<RawNetwork[]>('GET', '/networks'),
+    /**
+     * What Docker says its images, volumes or build cache take up. Docker measures volumes by walking
+     * through them, so this gets six times the usual limit: a minute, unless set otherwise.
+     */
+    usage: <T = ImageDf & VolumeDf & BuildCacheDf>(type: 'image' | 'volume' | 'build-cache') => json<T>('GET', `/system/df?type=${type}`, undefined, 6 * timeoutMs),
     /** What the daemon knows an image by. Null if it no longer has it. */
     async image(id: string): Promise<LocalImage | null> {
       try {

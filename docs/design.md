@@ -156,6 +156,72 @@ An interactive shell into a container of a stack. In swarm mode it works only fo
 
 One global drawer listing every CLI command DockGUI runs: working folder, full arguments, exit code, duration, live output, and who triggered it. It is filterable by stack. It shows `.env` variable names but never values, and keeps the last couple of hundred entries in memory. Read-only calls to the Docker socket are not listed.
 
+## Images, volumes and networks
+
+Three pages for the housekeeping that otherwise needs the docker CLI. They are reached from the sidebar, below the stack list, and have their own addresses: `/images`, `/volumes` and `/networks`.
+
+### What the pages show
+
+- **Images:** tags or "untagged", short ID, size, age, who uses it. An image that Docker calls dangling is marked as such.
+- **Volumes:** name, driver, age, who uses it, the stack it belongs to, a mark for anonymous volumes, and its size.
+- **Networks:** name, driver, scope, subnets, who uses it. Docker's own networks (`bridge`, `host`, `none`, `ingress`, `docker_gwbridge`) are listed, but DockGUI never offers to remove one.
+- **Who uses it** names the containers, running or stopped, and their stack, with a link to the stack's page. For a network of the swarm it also names the services: a service whose tasks all run on other nodes has no container here, but still needs the network.
+- The stack a volume or network belongs to is read from the labels that Compose and `docker stack` put on it, so it is known even when no container uses it.
+- Each page has a text filter and "only unused". Images are ordered by size, largest first; volumes by name, with the anonymous ones last; networks by name.
+- On a swarm manager the pages say that they show the node DockGUI runs on, not the swarm.
+
+Sizes are Docker's own figures (`GET /system/df`): the total, what can be freed, and the size of each volume. Docker 29 adds the totals up itself; for older versions DockGUI adds the parts up the way `docker system df` does. Docker measures volumes by walking through them, which can take long on a big host. So the lists never wait for sizes: they are asked for separately, with a time limit of one minute instead of the usual 10 seconds, and a size that does not arrive is shown as unknown.
+
+The lists are read when a page opens, after every command DockGUI runs (a deploy changes them too), and on the refresh button. They do not follow Docker events: the event stream DockGUI already reads is filtered to containers, services and nodes, and widening it would rebuild the stack list on every pulled image. What changes outside DockGUI shows on the next refresh.
+
+### What can be removed
+
+Every removal is one docker CLI command, shown in the activity drawer with the user's name. None uses force.
+
+| Button | Command | Offered when |
+| --- | --- | --- |
+| Remove an image | `docker image rm <every tag>`, or the image ID if it has no tag | no container uses it |
+| Remove a volume | `docker volume rm <name>` | no container uses it |
+| Remove a network | `docker network rm <name>` | no container and no service uses it, and it is not one of Docker's own |
+| Remove dangling images | `docker image prune -f` | always |
+| Remove all unused images | `docker image prune -a -f` | always |
+| Clear the build cache | `docker builder prune -f` | there is a build cache |
+| Remove unused anonymous volumes | `docker volume prune -f` | always |
+| Remove unused networks | `docker network prune -f` | always |
+
+A cleanup can only be confirmed when the dialog has something to list.
+
+Deliberately not built: removing something that is in use, removing unused named volumes in bulk (`docker volume prune --all`), `docker system prune`, and pruning containers.
+
+An image is removed by its tags because Docker refuses to remove an image by ID, without force, when its tags are in more than one repository. A network is removed by name, or by ID if its name could be read as an option or is not unique: Docker accepts network names such as `-x`.
+
+### Safety
+
+- Every removal asks first. The dialog shows the exact command, which comes from the server, and what it will remove.
+- For a cleanup the dialog lists the items, their number and their size, worked out by the rules below. Docker decides again when the command runs, and the dialog says so.
+- Removing a volume destroys data. The dialog names the stack the volume belongs to and asks for the volume's name to be typed, as deleting a stack does. An anonymous volume is the exception: its name is 64 random characters, and the cleanup takes such volumes without any typing, so asking for it one by one would add effort and no safety.
+- The dialog for "remove all unused images" says that images of stacks that are down are removed too and are pulled again at their next deploy.
+- The server decides again when a removal is asked for: it reads the list afresh and refuses anything that is in use, is Docker's own, or is no longer there. So DockGUI's own image and volumes cannot be removed while it runs: its own container uses them.
+- The browser sends an image ID, a volume name or a network ID, never a command. Each is checked against a pattern that starts with a letter or digit, then looked up in Docker's own list. What reaches the CLI is a single argument taken from that list, never passed through a shell, and never one that starts with `-`.
+
+### How Docker decides what a cleanup removes
+
+Checked against Docker 27.5.1 (classic image store) and 29.10.0 (containerd image store) in throwaway daemons.
+
+- **Images:** `docker image prune` removes dangling images that no container uses, running or stopped. With `-a` it removes every image that no container uses.
+- **Dangling** is not the same in the two image stores. For an unused image that was pulled by digest, the classic store says dangling and `docker image prune` removes it; the containerd store says not dangling and keeps it. So DockGUI asks Docker which images are dangling (the `dangling` filter of the image list) instead of looking for missing tags.
+- **Spare tags:** `docker image prune -a` also takes tags away from images that stay. If an image in use has several tags, the classic store keeps one of them and the containerd store keeps the ones containers were created from. Nothing is deleted by that, but a stack that names a removed tag pulls or builds it again. The dialog says how many images this applies to.
+- **Kept after all:** the containerd store keeps an unused image whose name a container was created from, which happens after a tag has moved to a newer image. The dialog lists such an image, and Docker leaves it.
+- **Build cache:** `docker builder prune` removes the entries that no build is using and that are not also layers of an image. There is nothing to list, only a size. The figure DockGUI shows as freeable matched what the command freed on both versions.
+- **Volumes:** `docker volume prune` removes volumes that carry the label `com.docker.volume.anonymous` and that no container uses, running or stopped.
+- **Networks:** Docker counts only running containers. `docker network prune` removes a network that stopped containers still refer to, and they then fail to start until their stack is deployed again. DockGUI is stricter for a single removal, which it does not offer while any container refers to the network. The cleanup is Docker's, so its dialog marks the networks that stopped containers refer to.
+- **Swarm networks** are removed only on a manager, and only when no service uses them.
+- **`docker_gwbridge`** has no container but is in use for as long as the host is part of a swarm. Once the host has left the swarm, `docker network prune` removes it.
+
+### Queue
+
+These commands belong to no stack. They run one at a time for the host, in a queue of their own, and appear in the activity drawer without a stack. They do not wait for stack commands: a cleanup started in the middle of a deploy can remove a network the deploy has just created, exactly as it can on the command line.
+
 ## Login
 
 - **OIDC:** authorization-code flow with PKCE against any provider through its discovery URL. Tested first against Authentik. Access can be limited to one group, read from a configurable claim (default `groups`).
@@ -263,6 +329,7 @@ How it is built:
 1. **Compose core:** stack list, editor, actions, log viewer, exec terminal, external stacks, activity drawer, OIDC and local login, and the visual identity.
 2. **Swarm:** detection, per-stack mode with marker and guessing, the swarm action mapping, replica counts.
 3. **Updates:** digest checks, badges, MQTT and Home Assistant.
+4. **Images, volumes and networks:** the three pages, single removals and the cleanups.
 
 The work list and everything wanted later are in [ROADMAP.md](../ROADMAP.md).
 
@@ -306,6 +373,8 @@ What the mockup does not show follows the same language: dialogs and the activit
 - Update checks are tested against a registry in a container (`dev/compose.yaml`, `localhost:5980`, no login). The tests build tiny images, push them there, and move a tag inside the registry the way a publisher would, so the local copy stays as it was. The registry client's login paths (Basic, Bearer token, refusal, rate limit, time limit) are unit-tested against a stand-in server in the test process.
 - A check covers every image in use on the machine, so a test run also sends anonymous `HEAD` requests to the public registries of whatever else is running there. It uses no logins and pulls nothing.
 - MQTT is tested against a broker in a container (`dev/compose.yaml`, `localhost:1884`, no login): the exact messages, the clean-up of leftovers including those of version 0.1.1, the resend on Home Assistant's birth message, and the install command with the setting off and on.
+- The pages for images, volumes and networks are tested on Docker Desktop only by reading, and by removing an image, volumes and networks that the test created itself under names of its own. **No test, script or manual check runs a cleanup (`prune`) command on Docker Desktop**, which holds other projects' images and volumes. The commands and the rules behind the dialogs are unit-tested.
+- The cleanups are proven for real by `pnpm prune-check` (`server/test/prune-check`), which is not part of `pnpm test`. It starts a Docker daemon of its own in a container on Docker Desktop (`docker:27-dind`, then `docker:29-dind`), builds a scene in it (images, volumes and networks that are unused, in use, dangling, anonymous, held by a stopped container or by a swarm service), runs every cleanup through DockGUI's engine, compares what Docker removed with what the dialog would have listed, and removes the container again. The engine reaches that daemon, for its reads and for the CLI, through a unix socket that forwards to `docker system dial-stdio` inside the container, so the engine itself needed no change. The Docker config it runs with knows no context at all: if the socket setting were ever lost, the CLI would stop instead of reaching the machine's own Docker. `pnpm prune-check 29-dind --serve` serves DockGUI on such a daemon instead, for clicking through the dialogs.
 - Home Assistant itself is not part of `pnpm test`. `pnpm ha-check` (`server/test/ha-check`) starts a fresh Home Assistant and a broker in containers, sets that Home Assistant up, runs DockGUI's engine and MQTT code against it, reads the result back through Home Assistant's API and removes the containers again. It pulls the Home Assistant image, about 2 GB, and takes a few minutes. Run it after a change to the MQTT messages, and when a Home Assistant release changes MQTT discovery.
 
 ## To verify while building

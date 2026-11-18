@@ -16,7 +16,7 @@ whenSignedOut(() => {
   if (auth.value?.user) void loadAuth()
 })
 
-// ---- route: "/" or "/stack/<name>" ----
+// ---- route: "/", "/stack/<name>", or one of the pages about the host: "/images", "/volumes", "/networks" ----
 
 export const path = ref(location.pathname)
 /** Return false to keep the user where they are (unsaved edits). */
@@ -38,6 +38,10 @@ export const selectedName = computed(() => {
   return name ? decodeURIComponent(name) : null
 })
 export const stackPath = (name: string) => `/stack/${encodeURIComponent(name)}`
+/** What the host holds besides stacks. Each has a page of its own. */
+export const PAGES = ['images', 'volumes', 'networks'] as const
+export type Page = (typeof PAGES)[number]
+export const page = computed(() => PAGES.find((p) => path.value === `/${p}`) ?? null)
 
 // ---- live data ----
 
@@ -86,9 +90,9 @@ function disconnect() {
   commands.value = []
 }
 
-/** A stack is busy while one of its commands runs. */
-export const isBusy = (stack: string) => commands.value.some((c) => c.stack === stack && c.endedAt === null)
-export const lastCommand = (stack: string) => commands.value.findLast((c) => c.stack === stack)
+/** A stack is busy while one of its commands runs. `null` stands for the host: commands that belong to no stack. */
+export const isBusy = (stack: string | null) => commands.value.some((c) => c.stack === stack && c.endedAt === null)
+export const lastCommand = (stack: string | null) => commands.value.findLast((c) => c.stack === stack)
 
 // ---- the activity drawer ----
 

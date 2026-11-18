@@ -125,6 +125,63 @@ export const logLine = z.object({
 })
 export type LogLine = z.infer<typeof logLine>
 
+// ---- images, volumes and networks ----
+
+/** The cleanup buttons. Each is one `docker … prune` command. */
+export const pruneKind = z.enum(['images-dangling', 'images-unused', 'build-cache', 'volumes', 'networks'])
+export type PruneKind = z.infer<typeof pruneKind>
+
+/** A container that holds on to an image, a volume or a network; for a swarm network also a service. */
+export const holder = z.object({
+  name: z.string(),
+  stack: z.string().nullable(),
+  running: z.boolean(), // a stopped container holds on as well, except to a network when Docker cleans up
+  service: z.boolean(),
+})
+export type Holder = z.infer<typeof holder>
+
+// What the three kinds share.
+const held = {
+  usedBy: z.array(holder),
+  remove: z.array(z.string()).nullable(), // the command that removes it; null if DockGUI does not offer that
+  prunedBy: z.array(pruneKind), // the cleanups that would take it, as Docker decides
+}
+export const image = z.object({
+  id: z.string(), // "sha256:…"
+  tags: z.array(z.string()),
+  repos: z.array(z.string()), // where it was pulled from; all there is to show for an image without a tag
+  dangling: z.boolean(), // what Docker calls dangling
+  size: z.number(),
+  created: z.number(),
+  ...held,
+})
+export type Image = z.infer<typeof image>
+export const volume = z.object({
+  name: z.string(),
+  driver: z.string(),
+  created: z.number().nullable(),
+  stack: z.string().nullable(), // from the labels of Compose and `docker stack`, so known without a container
+  anonymous: z.boolean(),
+  ...held,
+})
+export type Volume = z.infer<typeof volume>
+export const network = z.object({
+  id: z.string(),
+  name: z.string(),
+  driver: z.string(),
+  scope: z.string(), // "local" or "swarm"
+  subnets: z.array(z.string()),
+  created: z.number().nullable(),
+  stack: z.string().nullable(),
+  builtin: z.boolean(), // one of Docker's own: bridge, host, none, ingress, docker_gwbridge
+  ...held,
+})
+export type Network = z.infer<typeof network>
+
+/** Docker's own figures, in bytes. */
+export const usage = z.object({ total: z.number(), reclaimable: z.number() })
+export type Usage = z.infer<typeof usage>
+
 export const user = z.object({ name: z.string(), via: z.enum(['local', 'oidc']) })
 export type User = z.infer<typeof user>
 
@@ -144,4 +201,13 @@ export const logHistoryInput = stackInput.extend({
   limit: z.number().int().min(1).max(5000).default(1000),
 })
 export const logFollowInput = stackInput.extend({ lastEventId: z.string().nullish() })
+// An image ID ("sha256:…"), a volume name or a network ID. It is looked up in Docker's own list and
+// never handed to the CLI as it came, but it must not be readable as an option or a path all the same.
+const objectRef = z.string().max(255).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/, 'Not the ID or name of an image, volume or network')
+export const removeObjectInput = hostInput.extend({
+  kind: z.enum(['image', 'volume', 'network']),
+  id: objectRef,
+  confirm: z.string().optional(), // the volume's name, typed
+})
+export const cleanUpInput = hostInput.extend({ kind: pruneKind })
 export const loginInput = z.object({ password: z.string().min(1).max(1024) })

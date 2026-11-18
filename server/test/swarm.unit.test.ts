@@ -304,6 +304,7 @@ describe('Docker API time limit', () => {
     else if (url.startsWith('/containers/json')) {
       if (!hang) res.writeHead(200, { 'Content-Type': 'application/json' }).end('[]')
     } else if (url.startsWith('/containers/half')) res.writeHead(200, { 'Content-Type': 'application/json' }).write('{"Id":')
+    else if (url.startsWith('/system/df')) setTimeout(() => res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"Volumes":[]}'), 400) // slow, as measuring volumes is
     // every other path: say nothing, like an inspect of a container the daemon is stuck on
   })
   beforeAll(async () => {
@@ -330,6 +331,11 @@ describe('Docker API time limit', () => {
   it('gives up on logs of a container whose inspect hangs', async () => {
     const lines = createDocker(socket, 200).logs('stuck', { tail: 10 })
     await expect(lines.next()).rejects.toThrow(/did not answer/)
+  })
+
+  it('waits six times as long for sizes, which Docker measures by walking through the volumes', async () => {
+    expect(await createDocker(socket, 200).usage('volume')).toEqual({ Volumes: [] }) // answered after 400 ms, twice the limit of other reads
+    await expect(createDocker(socket, 50).usage('volume')).rejects.toThrow('Docker did not answer GET /system/df within 0.3 s')
   })
 
   it('leaves a stream open for longer than the limit once it has started', async () => {

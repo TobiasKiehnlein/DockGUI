@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, duration, parseAnsi, plainText, searchPattern, shellQuote, tag, tagLevels } from './text.ts'
+import { ago, bytes, duration, parseAnsi, plainText, searchPattern, shellQuote, tag, tagLevels } from './text.ts'
 
 describe('ANSI colours', () => {
   it('keeps colours and weight as styled runs', () => {
@@ -64,5 +64,11 @@ describe('formatting', () => {
     expect(ago(0, 5000)).toBe('just now')
     expect(ago(0, 120_000)).toBe('2 minutes ago')
     expect(ago(0, 3 * 3600_000)).toBe('3 hours ago')
+  })
+  it('shows sizes in Docker’s units, to three digits', () => {
+    expect([0, 512, 999, 1000, 9_003, 94_089_416, 373_556_240, 999_600_000, 6_381_029_239, 26_965_149_769].map(bytes)).toEqual([
+      '0 B', '512 B', '999 B', '1.00 kB', '9.00 kB', '94.1 MB', '374 MB', '1.00 GB', '6.38 GB', '27.0 GB',
+    ])
+    expect(bytes(5e15)).toBe('5000 TB')
   })
 })

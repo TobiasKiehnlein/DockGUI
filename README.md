@@ -2,7 +2,7 @@
 
 A web UI for Docker Compose stacks, modelled on Dockge. A stack is a folder with a compose file; DockGUI only runs `docker` commands you could type yourself, and shows every one of them.
 
-The design is in [docs/design.md](docs/design.md), the work list in [ROADMAP.md](ROADMAP.md). All three milestones are built: Compose core, Swarm, and update checks with Home Assistant.
+The design is in [docs/design.md](docs/design.md), the work list in [ROADMAP.md](ROADMAP.md). All four milestones are built: Compose core, Swarm, update checks with Home Assistant, and the pages for images, volumes and networks.
 
 ## Run it
 
@@ -80,6 +80,18 @@ With `DOCKGUI_MQTT_URL` set, DockGUI announces itself to Home Assistant over MQT
 - If Home Assistant restarts, or DockGUI does, the entities come back by themselves. A stack that is deleted disappears from Home Assistant.
 - Version 0.1.1 made an entity per service. DockGUI removes those from Home Assistant by itself when a newer version first connects to the broker.
 
+## Images, volumes and networks
+
+Below the stack list are three pages for the housekeeping that otherwise needs the docker CLI. Each lists what the host holds, how big it is, and which containers and stacks use it.
+
+- An image, volume or network that nothing uses can be removed with the bin button in its row. A stopped container counts as a user.
+- Each page has a cleanup: dangling images or all unused images, the build cache, unused anonymous volumes, unused networks. These are Docker's own `prune` commands.
+- Every removal asks first. The dialog shows the command and what it will remove; for a named volume you type its name, because the data in it is gone afterwards.
+- Not offered: removing anything that is in use, removing named volumes in bulk, `docker system prune`, and Docker's own networks.
+- Removing all unused images also takes the images of stacks that are down. They are pulled again at the next deploy.
+- "Remove unused networks" follows Docker, which counts only running containers. A network of a stopped stack is removed, and the stack then needs Deploy, not Start, to come back. The dialog marks such networks.
+- On a swarm manager the pages show the node DockGUI runs on, not the whole swarm.
+
 ## Versions and releases
 
 The [VERSION](VERSION) file holds the major and minor version, for example `0.1`. The patch number is not written down anywhere: every push to `main` is built by GitHub Actions and gets the next one, so the builds are `0.1.0`, `0.1.1`, `0.1.2` and so on. To start a new line, change the file to `0.2`; the patch number starts at 0 again.
@@ -116,6 +128,14 @@ The Home Assistant integration has a check of its own, against a real Home Assis
 ```bash
 pnpm ha-check
 ```
+
+The cleanup buttons run Docker's `prune` commands, which must never run on a machine that holds other projects' data. So `pnpm test` never runs one. They have a check of their own, against a Docker daemon in a container that is started for the run and removed afterwards:
+
+```bash
+pnpm prune-check
+```
+
+It runs every cleanup on Docker 27 and on Docker 29 and compares what Docker removed with what the dialog would have listed. `pnpm prune-check 29-dind --serve` instead serves DockGUI on such a throwaway daemon at `http://localhost:5082` (after `pnpm build`), which is the only place to click a cleanup button during development.
 
 To check the container image itself:
 

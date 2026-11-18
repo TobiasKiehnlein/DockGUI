@@ -101,6 +101,14 @@ export function duration(ms: number): string {
   return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`
 }
 
+/** A size in bytes, in the units Docker uses (powers of 1000), to three digits. */
+export function bytes(n: number): string {
+  const units = ['B', 'kB', 'MB', 'GB', 'TB']
+  let i = 0
+  for (; n >= 999.5 && i < units.length - 1; i++) n /= 1000
+  return `${i === 0 || n >= 99.95 ? Math.round(n) : n >= 9.995 ? n.toFixed(1) : n.toFixed(2)} ${units[i]}`
+}
+
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'always' })
 export function ago(then: number, now: number): string {
   const seconds = Math.max(0, Math.round((now - then) / 1000))

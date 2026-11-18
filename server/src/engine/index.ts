@@ -6,11 +6,12 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { LogLine, Mode, Snapshot, Stack, StackFiles, Validation } from '../schema.ts'
+import type { LogLine, Mode, PruneKind, Snapshot, Stack, StackFiles, Validation } from '../schema.ts'
 import { envNames, exportedEnv, parseValidation, scaleStep, steps, type Action, type Step, type Target } from './commands.ts'
 import { createDocker } from './docker.ts'
 import * as files from './files.ts'
-import { buildStacks, mapToHost, NAMESPACE, type Container, type LocalImage, type Self, type StackDir, type Swarm, type UpdateInputs } from './model.ts'
+import { buildStacks, mapToHost, NAMESPACE, PROJECT, type Container, type LocalImage, type Self, type StackDir, type Swarm, type UpdateInputs } from './model.ts'
+import { buildCacheUsage, CLEANUPS, imageUsage, listImages, listNetworks, listVolumes, volumeUsage, type StackOf } from './objects.ts'
 import { createRegistry, loadCredentials, parseImage } from './registry.ts'
 import { createRunner, type Meta } from './runner.ts'
 import type { Remotes } from './updates.ts'
@@ -310,6 +311,59 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
     void queue(name, [scaleStep(targetOf(stack, 'swarm'), service, replicas)], await metaFor(stack, user))
   }
 
+  // ---- images, volumes and networks ----
+
+  // These commands belong to no stack. They run one at a time for the host, under a name no stack can have.
+  // ponytail: they do not wait for stack commands, so a cleanup in the middle of a deploy can take a
+  // network the deploy has just created, as it can on the command line. Queue them behind every
+  // stack's commands if that ever bites.
+  const HOST = '/host'
+  const hostCommand = (argv: string[], user: string) => void queue(HOST, [{ argv, cwd: '/' }], { stack: null, user })
+
+  /** The stack a container belongs to: as the stack list has it, or else as its labels say. */
+  const stackOf = (): StackOf => {
+    const listed = new Map(snapshot.stacks.flatMap((s) => s.services.flatMap((v) => v.instances.flatMap((i) => (i.container ? [[i.container, s.name] as const] : [])))))
+    return (c) => listed.get(c.Id) ?? c.Labels?.[NAMESPACE] ?? c.Labels?.[PROJECT] ?? null
+  }
+
+  // Read afresh on every call, straight from Docker: what may be removed is decided on these lists.
+  const objects = {
+    images: async () => listImages(...(await Promise.all([docker.images(), docker.containers()])), stackOf()),
+    volumes: async () => listVolumes(...(await Promise.all([docker.volumes(), docker.containers()])), stackOf()),
+    async networks() {
+      // Only a manager can say which services use a swarm's networks; anywhere else Docker replies 503.
+      const services = docker.services().catch((e) => ((e as { status?: number }).status === 503 ? null : Promise.reject(e)))
+      const [networks, all, swarmServices, { inSwarm }] = await Promise.all([docker.networks(), docker.containers(), services, docker.info()])
+      return listNetworks(networks, all, swarmServices, inSwarm, stackOf())
+    },
+    /** Docker's own totals. Asked for apart from the lists, and each on its own: one that fails leaves the other standing. */
+    async imageUsage() {
+      const [images, buildCache] = await Promise.all([docker.usage('image').then(imageUsage, () => null), docker.usage('build-cache').then(buildCacheUsage, () => null)])
+      return { images, buildCache }
+    },
+    /** The size of every volume. Slow on a big host, which is why no list waits for it. */
+    volumeUsage: async () => volumeUsage(await docker.usage('volume')),
+
+    /**
+     * Queue the removal of one image (by ID), volume (by name) or network (by ID) and return at once.
+     * Decided on a fresh list: nothing that is in use, nothing of Docker's own, and never with force.
+     */
+    async remove(kind: 'image' | 'volume' | 'network', id: string, confirm: string, user: string): Promise<void> {
+      const found =
+        kind === 'image' ? (await objects.images()).find((i) => i.id === id) : kind === 'volume' ? (await objects.volumes()).find((v) => v.name === id) : (await objects.networks()).find((n) => n.id === id)
+      if (!found) throw new EngineError('NOT_FOUND', `This host has no ${kind} "${id}"`)
+      const name = 'name' in found ? found.name : (found.tags[0] ?? id.slice(7, 19))
+      if (!found.remove)
+        throw new EngineError('CONFLICT', found.usedBy.length ? `${name} is in use by ${found.usedBy.map((u) => u.name).join(', ')}` : `DockGUI does not remove "${name}". Use the docker CLI on the host.`)
+      // Removing a volume destroys data, so its name has to be typed, as for deleting a stack. Not for an
+      // anonymous one: its name is 64 random characters, and the cleanup takes such volumes unasked as well.
+      if ('anonymous' in found && !found.anonymous && confirm !== id) throw new EngineError('BAD_REQUEST', 'Type the volume name to confirm')
+      hostCommand(found.remove, user)
+    },
+    /** Queue one of Docker's own cleanups. What it takes is Docker's decision when it runs. */
+    cleanUp: async (kind: PruneKind, user: string): Promise<void> => hostCommand(CLEANUPS[kind], user),
+  }
+
   // ---- update checks ----
 
   const cacheFile = opts.dataDir ? path.join(opts.dataDir, 'update-checks.json') : null
@@ -510,6 +564,7 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
     act,
     remove,
     scale,
+    objects,
     logHistory,
     followLogs,
     exec,

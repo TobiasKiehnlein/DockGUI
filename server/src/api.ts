@@ -4,6 +4,7 @@ import { initTRPC, tracked, TRPCError } from '@trpc/server'
 import type { createAdmin, createLimiter } from './auth.ts'
 import type { Config } from './config.ts'
 import { EngineError, type Engine } from './engine/index.ts'
+import { CLEANUPS } from './engine/objects.ts'
 import * as s from './schema.ts'
 import type { ActivityEvent, Snapshot, User } from './schema.ts'
 
@@ -100,6 +101,21 @@ export const appRouter = t.router({
     follow: onHost.input(s.logFollowInput).subscription(async function* ({ ctx, input, signal }) {
       for await (const batch of ctx.engine.followLogs(input.stack, input.lastEventId ?? null, signal!)) yield tracked(batch.at(-1)!.ts, batch)
     }),
+  }),
+
+  /** Images, volumes and networks of the host: what is there, who uses it, and removing what nothing uses. */
+  objects: t.router({
+    images: onHost.query(({ ctx }) => ctx.engine.objects.images()),
+    volumes: onHost.query(({ ctx }) => ctx.engine.objects.volumes()),
+    networks: onHost.query(({ ctx }) => ctx.engine.objects.networks()),
+    /** Docker's totals. Apart from the lists, because measuring can take long. */
+    imageUsage: onHost.query(({ ctx }) => ctx.engine.objects.imageUsage()),
+    volumeUsage: onHost.query(({ ctx }) => ctx.engine.objects.volumeUsage()),
+    /** The command behind each cleanup button, so a dialog can show exactly what will run. */
+    cleanups: onHost.query(() => CLEANUPS),
+    /** Both return at once; the command is followed in the activity stream. */
+    remove: onHost.input(s.removeObjectInput).mutation(({ ctx, input }) => ctx.engine.objects.remove(input.kind, input.id, input.confirm ?? '', ctx.user.name)),
+    cleanUp: onHost.input(s.cleanUpInput).mutation(({ ctx, input }) => ctx.engine.objects.cleanUp(input.kind, ctx.user.name)),
   }),
 
   updates: t.router({

@@ -14,6 +14,8 @@ export type Container = {
   Status: string
   Labels: Record<string, string> | null
   Ports: { PublicPort?: number }[] | null // null, not empty, for some stopped containers
+  Mounts?: { Type?: string; Name?: string }[] | null
+  NetworkSettings?: { Networks?: Record<string, { NetworkID?: string } | null> | null } | null
 }
 
 // The fields of the swarm API that DockGUI uses.
@@ -23,9 +25,10 @@ export type SwarmService = {
     Name: string
     Labels?: Record<string, string> | null
     Mode?: { Replicated?: { Replicas?: number }; Global?: object }
-    TaskTemplate?: { ContainerSpec?: { Image?: string; Labels?: Record<string, string> | null } }
+    TaskTemplate?: { ContainerSpec?: { Image?: string; Labels?: Record<string, string> | null }; Networks?: { Target?: string }[] | null }
+    Networks?: { Target?: string }[] | null // where older versions of Docker kept them
   }
-  Endpoint?: { Ports?: { PublishedPort?: number }[] | null }
+  Endpoint?: { Ports?: { PublishedPort?: number }[] | null; VirtualIPs?: { NetworkID?: string }[] | null }
 }
 export type SwarmTask = {
   ID: string
@@ -60,7 +63,7 @@ export type UpdateInputs = {
   tracked?: Map<string, { image: string; digests: Set<string> }>
 }
 
-const PROJECT = 'com.docker.compose.project'
+export const PROJECT = 'com.docker.compose.project'
 const SERVICE = 'com.docker.compose.service'
 const WORKDIR = 'com.docker.compose.project.working_dir'
 export const NAMESPACE = 'com.docker.stack.namespace' // on swarm services and their containers
@@ -133,7 +136,7 @@ export function mapToHost(mounts: Mount[], dir: string): string | null {
 
 export type Self = { id: string; stacksDir: string; hostStacksDir: string | null }
 
-const containerName = (c: Container) => (c.Names[0] ?? c.Id.slice(0, 12)).replace(/^\//, '')
+export const containerName = (c: Container) => (c.Names[0] ?? c.Id.slice(0, 12)).replace(/^\//, '')
 const publishedPorts = (ports: { PublicPort?: number; PublishedPort?: number }[] | null | undefined) =>
   [...new Set((ports ?? []).map((p) => p.PublicPort ?? p.PublishedPort).filter((p): p is number => !!p))].sort((a, b) => a - b)
 

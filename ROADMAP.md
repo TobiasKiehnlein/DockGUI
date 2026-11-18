@@ -37,6 +37,14 @@ The design behind this list is in [docs/design.md](docs/design.md).
 - [x] MQTT with Home Assistant auto-discovery: one device per stack, with one `update` entity for the whole stack
 - [x] Optional "Install" from Home Assistant, off by default
 
+## Milestone 4: Images, volumes and networks
+
+- [x] Pages for images, volumes and networks: what is there, how big, and who uses it
+- [x] Remove a single image, volume or network that nothing uses
+- [x] Cleanup buttons: dangling images, all unused images, the build cache, unused anonymous volumes, unused networks
+- [x] A confirmation for every removal that shows the command and what it will take
+- [x] The cleanups proven against a throwaway Docker daemon (`pnpm prune-check`)
+
 ## Wanted later
 
 Not scheduled. Each is separable from the milestones above.
@@ -45,8 +53,6 @@ Not scheduled. Each is separable from the milestones above.
 - Generic webhook notifications
 - File browser for other files in a stack folder
 - CPU and memory stats
-- Pages for images, volumes and networks
-- Prune and cleanup buttons
 - Home Assistant stack status sensors and restart buttons
 - Whole-history log search
 - Roles and a persistent audit log

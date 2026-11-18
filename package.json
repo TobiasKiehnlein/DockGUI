@@ -10,6 +10,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "ha-check": "pnpm --filter dockgui-server ha-check",
+    "prune-check": "pnpm --filter dockgui-server prune-check",
     "hash-password": "node server/src/main.ts hash-password"
   }
 }
