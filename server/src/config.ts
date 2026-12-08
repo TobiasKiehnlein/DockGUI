@@ -22,6 +22,7 @@ const env = z.object({
   // How often the registries are asked whether images have changed. 0: only when someone asks.
   // At most 596: a longer wait does not fit a Node timer, which would then fire at once, without a pause.
   DOCKGUI_UPDATE_CHECK_HOURS: z.coerce.number().min(0).max(596).default(6),
+  DOCKGUI_UPDATE_HIDE_STOPPED: flag, // show no update for a stack that is stopped, here and in Home Assistant
   // Setting the broker's address turns MQTT on: mqtt://host:1883, or mqtts:// for TLS.
   DOCKGUI_MQTT_URL: z.url({ protocol: /^(mqtts?|wss?)$/ }).optional(),
   DOCKGUI_MQTT_USERNAME: z.string().optional(),
@@ -112,6 +113,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     hideLocalLogin: e.DOCKGUI_HIDE_LOCAL_LOGIN,
     adminPasswordHash: e.DOCKGUI_ADMIN_PASSWORD_HASH ?? null,
     updateCheckHours: e.DOCKGUI_UPDATE_CHECK_HOURS,
+    hideStoppedUpdates: e.DOCKGUI_UPDATE_HIDE_STOPPED,
     mqtt,
     version: e.DOCKGUI_VERSION,
   }

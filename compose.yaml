@@ -38,6 +38,8 @@ services:
 
       # How often the registries are asked whether images have changed, in hours. 0: only on "Check now".
       # DOCKGUI_UPDATE_CHECK_HOURS: "6"
+      # Shows no update for a stack that is stopped, neither in DockGUI nor in Home Assistant.
+      # DOCKGUI_UPDATE_HIDE_STOPPED: "true"
 
       # Setting the broker's address tells Home Assistant about updates over MQTT (auto-discovery).
       # DOCKGUI_MQTT_URL: mqtt://mosquitto:1883

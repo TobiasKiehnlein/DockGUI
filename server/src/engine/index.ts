@@ -34,8 +34,9 @@ const byTime = (a: LogLine, b: LogLine) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 :
  * `dockerTimeoutMs` is how long one Docker API read may take before it is given up on.
  * `dataDir` is where update checks are remembered; without it they are kept in memory only.
  * `updateCheckHours` is how often the registries are asked on their own; 0 means only when asked.
+ * `hideStoppedUpdates` shows no update for a stack that is stopped.
  */
-export async function createEngine(opts: { stacksDir: string; dataDir?: string; updateCheckHours?: number; dockerTimeoutMs?: number }) {
+export async function createEngine(opts: { stacksDir: string; dataDir?: string; updateCheckHours?: number; hideStoppedUpdates?: boolean; dockerTimeoutMs?: number }) {
   const stacksDir = path.resolve(opts.stacksDir)
   await fs.mkdir(stacksDir, { recursive: true })
   const runner = createRunner()
@@ -114,7 +115,7 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
         }
       }
       const seen: typeof tracked = new Map()
-      const stacks = buildStacks(await files.scan(stacksDir, cache), containers, self, swarm, { images, remotes, updating, tracked: seen })
+      const stacks = buildStacks(await files.scan(stacksDir, cache), containers, self, swarm, { images, remotes, updating, tracked: seen, hideStopped: opts.hideStoppedUpdates })
       tracked = seen
       const fresh: Snapshot = { manager: !!swarm, problem, updates: { checking: !!checking, checkedAt, everyHours }, stacks }
       const json = JSON.stringify(fresh)

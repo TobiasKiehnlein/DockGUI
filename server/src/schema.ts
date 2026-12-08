@@ -35,7 +35,8 @@ export const service = z.object({
   // Whether the registry has something newer under the same tag. Null for a service that runs nothing.
   update: z
     .object({
-      status: z.enum(['available', 'current', 'failed', 'unchecked', 'skipped']),
+      // hidden: available, but the stack is stopped and DockGUI was told not to show the updates of stopped stacks
+      status: z.enum(['available', 'hidden', 'current', 'failed', 'unchecked', 'skipped']),
       image: z.string(), // the reference that is tracked: "nginx:alpine"
       detail: z.string(), // why it was skipped, or what went wrong
       installed: z.string().nullable(), // digest of the image in use

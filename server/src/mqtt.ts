@@ -70,7 +70,8 @@ export function mqttMessages(stacks: Stack[], o: MqttOptions): Map<string, strin
     )
     // The stack's version is the versions of its services, one after the other. Home Assistant shows
     // an update whenever installed and latest differ. A check that failed, or has not run yet, must
-    // not look like one, so such a service is listed with what it runs on both sides.
+    // not look like one, and neither must the hidden update of a stopped stack, so such a service is
+    // listed with what it runs on both sides.
     const versions = (latest: boolean) => tracked.map((u) => versionText(u.image, latest && u.status === 'available' ? u.latest : u.installed)).join(', ')
     const newer = tracked.filter((u) => u.status === 'available').map((u) => `${u.name} (${u.image})`)
     out.set(

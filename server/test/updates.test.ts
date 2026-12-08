@@ -166,6 +166,29 @@ describe('update checks against a registry', () => {
     }
   })
 
+  it('asked to hide them: a stopped stack shows no update, and shows it again once it runs', async () => {
+    const hiding = await createEngine({ stacksDir, dataDir, updateCheckHours: 0, hideStoppedUpdates: true })
+    try {
+      expect((await updateOf('app', hiding))!.status).toBe('available') // it runs
+      const before = lastId()
+      await engine.act(name, 'stop', 'tester')
+      try {
+        expect((await finished('compose stop', before)).exitCode).toBe(0)
+        await waitFor(async () => (await stack(hiding))?.status === 'stopped')
+        expect(await updateOf('app', hiding)).toMatchObject({ status: 'hidden', installed: v1, latest: v2 })
+        expect((await updateOf('app'))!.status).toBe('available') // the engine that was not asked shows it as before
+      } finally {
+        // Also when this test fails: the tests after it need the stack running.
+        const stopped = lastId()
+        await engine.act(name, 'start', 'tester')
+        expect((await finished('compose start', stopped)).exitCode).toBe(0)
+      }
+      await waitFor(async () => (await updateOf('app', hiding))?.status === 'available')
+    } finally {
+      hiding.close()
+    }
+  }, 120_000)
+
   it('never installs by itself: the old image keeps running', async () => {
     const running = await docker('ps', '--filter', `label=com.docker.compose.project=${name}`, '--filter', 'label=com.docker.compose.service=app', '--format', '{{.Image}}')
     expect(running).toBe(APP)

@@ -26,6 +26,8 @@ hide_local_login: null      # false
 
 # How often the registries are asked whether images have changed, in hours. 0: only on "Check now".
 update_check_hours: null    # 6
+# true: a stack that is stopped shows no update, neither in DockGUI nor in Home Assistant.
+update_hide_stopped: null   # false
 
 # Setting the broker's address tells Home Assistant about updates over MQTT (auto-discovery).
 mqtt_url: null              # mqtt://mosquitto:1883

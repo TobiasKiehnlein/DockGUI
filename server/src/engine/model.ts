@@ -60,6 +60,7 @@ export type UpdateInputs = {
   images: Map<string, LocalImage | null> // by image ID; null if Docker no longer has it
   remotes: Remotes
   updating: Set<string> // stacks with an update queued or running
+  hideStopped?: boolean // show no update for a stack that is stopped
   tracked?: Map<string, { image: string; digests: Set<string> }>
 }
 
@@ -292,6 +293,11 @@ export function buildStacks(
     const as = deployedAs(stack)
     // A swarm stack with nothing running is still deployed (failing, pending or scaled to zero), not stopped.
     const status = !as ? 'down' : running === services.length ? 'running' : running || as === 'swarm' ? 'partial' : 'stopped'
+    // Told to keep quiet about stopped stacks. The newer image stays known and its tag is still asked about,
+    // so the update shows again the moment the stack runs.
+    // ponytail: a stack that is stopped only for a moment (a restart, a reboot) hides its update and shows it again,
+    // which Home Assistant takes for a new update. Hide only after a minute if automations fire on that.
+    if (updates.hideStopped && status === 'stopped') for (const s of services) if (s.update?.status === 'available') s.update.status = 'hidden'
     return { status, running, services, deployedAs: as }
   }
   const isSelf = (stack: string) =>

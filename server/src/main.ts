@@ -47,7 +47,7 @@ if (command === 'hash-password') {
   } catch (e) {
     console.warn(`Could not put an empty settings file into the data folder: ${(e as Error).message}`) // a convenience, so no reason not to start
   }
-  const engine = await createEngine({ stacksDir: config.stacksDir, dataDir: config.dataDir, updateCheckHours: config.updateCheckHours })
+  const engine = await createEngine({ stacksDir: config.stacksDir, dataDir: config.dataDir, updateCheckHours: config.updateCheckHours, hideStoppedUpdates: config.hideStoppedUpdates })
   const server = await createApp(config, engine)
   const broker = config.mqtt ? startMqtt(config.mqtt, engine, { version: config.version, publicUrl: config.publicUrl }) : null
   server.listen(config.port, () => console.log(`DockGUI is listening on port ${config.port}. Stacks: ${config.stacksDir}`))

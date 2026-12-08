@@ -187,6 +187,16 @@ describe('what a service runs, as the check sees it', () => {
     expect(buildStacks([dir(FILE)], [], null, null, u)[0]!.updating).toBe(true)
     expect(buildStacks([dir(FILE)], [], null, null, inputs())[0]!.updating).toBe(false)
   })
+
+  it('hides the newer image of a stopped stack when asked to, and shows it again once the stack runs', () => {
+    const stale = (hideStopped: boolean): UpdateInputs => ({ ...inputs([[OLD, null]], { [KEY]: { digest: NEW, children: [], checkedAt: 5, error: null } }), hideStopped })
+    const stopped = container('web', { ImageID: OLD, State: 'exited', Status: 'Exited (0)' })
+    expect(web(buildStacks([dir(FILE)], [stopped], null, null, stale(false)))).toMatchObject({ status: 'available' }) // not asked: shown like any other
+    const asked = stale(true)
+    expect(web(buildStacks([dir(FILE)], [stopped], null, null, asked))).toMatchObject({ status: 'hidden', installed: OLD, latest: NEW })
+    expect([...asked.tracked!.keys()]).toEqual([KEY]) // the registry is still asked, so the answer is there when the stack starts
+    expect(web(buildStacks([dir(FILE)], [container('web', { ImageID: OLD })], null, null, stale(true)))).toMatchObject({ status: 'available' })
+  })
 })
 
 describe('registry client', () => {
@@ -362,6 +372,10 @@ describe('settings for updates and MQTT', () => {
     expect(loadConfig({ DOCKGUI_UPDATE_CHECK_HOURS: '596' }).updateCheckHours).toBe(596)
     expect(() => loadConfig({ DOCKGUI_UPDATE_CHECK_HOURS: '720' })).toThrow()
   })
+  it('shows the updates of stopped stacks unless told to hide them', () => {
+    expect(loadConfig({}).hideStoppedUpdates).toBe(false)
+    expect(loadConfig({ DOCKGUI_UPDATE_HIDE_STOPPED: 'true' }).hideStoppedUpdates).toBe(true) // without MQTT too: it is about DockGUI's own pages as well
+  })
   it('turns MQTT on with the broker address, and installs only when asked', () => {
     expect(loadConfig({ DOCKGUI_MQTT_URL: 'mqtt://broker:1883' }).mqtt).toEqual({ url: 'mqtt://broker:1883', username: undefined, password: undefined, install: false })
     expect(loadConfig({ DOCKGUI_MQTT_URL: 'mqtts://broker:8883', DOCKGUI_MQTT_USERNAME: 'u', DOCKGUI_MQTT_PASSWORD: 'p', DOCKGUI_MQTT_INSTALL: 'true' }).mqtt).toMatchObject({ username: 'u', password: 'p', install: true })
@@ -443,6 +457,13 @@ describe('messages for Home Assistant', () => {
     const unchecked = service('api', { status: 'unchecked', image: 'nginx:alpine', detail: '', installed: OLD, latest: null, checkedAt: null })
     const m = mqttMessages([stack({ services: [failed, unchecked] })], o)
     expect(json(m, STATE)).toEqual({ installed_version: `alpine@${old}, alpine@${old}`, latest_version: `alpine@${old}, alpine@${old}`, release_summary: '', in_progress: false })
+  })
+
+  it('keeps the entity of a stopped stack whose update is hidden, and shows no update on it', () => {
+    const hidden = service('web', { status: 'hidden', image: 'nginx:alpine', detail: '', installed: OLD, latest: NEW, checkedAt: 1 })
+    const m = mqttMessages([stack({ status: 'stopped', running: 0, services: [hidden] })], o)
+    expect([...m.keys()]).toEqual([CONFIG, STATE])
+    expect(json(m, STATE)).toEqual({ installed_version: `alpine@${old}`, latest_version: `alpine@${old}`, release_summary: '', in_progress: false })
   })
 
   it('offers no way to install unless that is switched on', () => {

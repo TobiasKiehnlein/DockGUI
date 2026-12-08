@@ -215,6 +215,7 @@ function updateNote(svc: Service): string {
   if (!u) return ''
   const when = u.checkedAt ? ago(u.checkedAt, now.value) : ''
   if (u.status === 'available') return `The registry has a newer image for ${u.image} (${short(u.latest)}). This service runs ${short(u.installed)}. Checked ${when}.`
+  if (u.status === 'hidden') return `The registry has a newer image for ${u.image} (${short(u.latest)}). It is not shown as an update while the stack is stopped. Checked ${when}.`
   if (u.status === 'current') return `Up to date with ${u.image}. Checked ${when}.`
   if (u.status === 'failed') return `Could not be checked: ${u.detail}. Tried ${when}.`
   if (u.status === 'skipped') return `Not checked for updates: ${u.detail}.`

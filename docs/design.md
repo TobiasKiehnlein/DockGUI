@@ -245,6 +245,7 @@ Every setting is an env var with the prefix `DOCKGUI_`; exact names are fixed in
 - hide local login
 - admin password hash
 - update-check interval in hours (default 6; 0 means only on request)
+- whether a stopped stack shows its updates (default: it does)
 - MQTT broker address, user name and password, and whether Home Assistant may install updates
 
 Every setting but the data folder can also be set in `dockgui.yml` in the data folder, under the variable's name in lower case and without the prefix (`oidc_group`). The file is read once, at start.
@@ -267,6 +268,9 @@ The UI is English only.
 - Skips images pinned by digest and images built locally. A service opts out with the label `dockgui.update-check=false`.
 - A badge appears on the stack and the service; its button pulls and redeploys.
 - DockGUI never installs an update by itself.
+- A stopped stack shows its updates like any other, unless that is switched off (`DOCKGUI_UPDATE_HIDE_STOPPED`). Then its services with a newer image have the state `hidden` in place of `available`: no badge on the stack or the service, and the stack reads "Stopped". Its tags are still asked about, so the update shows the moment the stack runs. Only a Compose stack can be stopped; one that runs in part shows its updates.
+- The state is set where the stack list is built, so every reader of the list agrees: the pages and Home Assistant.
+- Not built: a wait before hiding. A stack that is stopped for a moment only (a restart, a reboot of the host) hides its update and shows it again, which Home Assistant takes for a new update.
 
 ### What is compared
 
@@ -324,6 +328,7 @@ How it is built:
 - MQTT is off unless a broker address is configured.
 - Topics are `dockgui/<host>/…`, and devices are `dockgui_<host>_<stack>`, where `<host>` is the name of the machine Docker runs on. Two DockGUIs can share a broker, and the IDs survive a new DockGUI container. They change if the Docker host is renamed.
 - The entity speaks for the tracked services of its stack: not for pinned, locally built or opted-out services, nor for a service that runs nothing. A stack without a tracked service has no entity and no device. External stacks are included.
+- A service whose update is hidden because its stack is stopped is still tracked, so the entity stays, and with it what was set up for it in Home Assistant. It shows no update: latest is set to the installed version. Removing the entity was considered and dropped, because Home Assistant forgets an entity's name and area when it loses the entity.
 - The versions Home Assistant shows are the tag and the first twelve hex digits of the digest, for example `2.13@1a2b3c4d5e6f`, one per tracked service, joined with commas. Home Assistant offers an update whenever installed and latest differ, so for a service whose check failed, or has not run yet, latest is set to the installed version. `release_summary` names the services that have a newer image, cut to the 255 characters Home Assistant takes, and is sent empty when there is none, because Home Assistant keeps the last one otherwise.
 - Availability is one topic per DockGUI, `dockgui/<host>/availability`, with a last will of `offline`.
 - When Home Assistant announces `online` on `homeassistant/status`, everything is sent again.

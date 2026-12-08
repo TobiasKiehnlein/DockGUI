@@ -38,6 +38,7 @@ All settings are environment variables in DockGUI's own compose file. Each can a
 | `DOCKGUI_ADMIN_PASSWORD_HASH` |               | Hash for the local admin; wins over one set at first login                                                        |
 | `DOCKGUI_HIDE_LOCAL_LOGIN`    | `false`       | Remove the local admin login. Needs OIDC                                                                          |
 | `DOCKGUI_UPDATE_CHECK_HOURS`  | `6`           | How often the registries are asked whether images have changed, at most `596` (24 days). `0`: only on "Check now" |
+| `DOCKGUI_UPDATE_HIDE_STOPPED` | `false`       | Show no update for a stack that is stopped, in DockGUI and in Home Assistant                                      |
 | `DOCKGUI_MQTT_URL`            |               | Address of an MQTT broker, `mqtt://host:1883` or `mqtts://…`. Setting it turns the Home Assistant integration on  |
 | `DOCKGUI_MQTT_USERNAME`       |               |                                                                                                                   |
 | `DOCKGUI_MQTT_PASSWORD`       |               |                                                                                                                   |
@@ -77,6 +78,7 @@ DockGUI asks the registries whether the images in use have changed: it compares 
 - Not checked: images pinned to a digest, images built on the host, and services labelled `dockgui.update-check=false`.
 - A check that fails (registry down, rate limit, no access) shows as "Check failed" with the reason, never as an update.
 - Stacks that DockGUI does not manage are checked too. They get the badge but no button.
+- With `DOCKGUI_UPDATE_HIDE_STOPPED=true`, a stack that is stopped shows no update: it is listed as "Stopped", without the badge. The registries are still asked about its images, so the badge is back as soon as the stack runs.
 
 For private images DockGUI needs the registry logins. It reads the plain `auths` entries of Docker's config, which inside its container is `/root/.docker/config.json`. Mount the host's file there, read-only:
 
@@ -96,6 +98,7 @@ With `DOCKGUI_MQTT_URL` set, DockGUI announces itself to Home Assistant over MQT
 - Topics are under `dockgui/<docker host name>/`.
 - The Install button appears in Home Assistant only with `DOCKGUI_MQTT_INSTALL=true`. It updates the whole stack, like the Update button. It is off by default: with it on, anyone who can publish to the broker can trigger a pull and redeploy.
 - Stacks that DockGUI does not manage get a device too, but never an Install button.
+- With `DOCKGUI_UPDATE_HIDE_STOPPED=true`, the entity of a stopped stack stays in Home Assistant but shows no update until the stack runs again.
 - If Home Assistant restarts, or DockGUI does, the entities come back by themselves. A stack that is deleted disappears from Home Assistant.
 - Version 0.1.1 made an entity per service. DockGUI removes those from Home Assistant by itself when a newer version first connects to the broker.
 
