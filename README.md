@@ -22,12 +22,12 @@ Mount the stacks folder at the same path inside the container as on the host. If
 
 ## Settings
 
-All settings are environment variables in DockGUI's own compose file.
+All settings are environment variables in DockGUI's own compose file. Each can also be set in a [settings file](#settings-file), which wins over the variable.
 
 | Variable                      | Default       | Meaning                                                                                                           |
 |-------------------------------|---------------|-------------------------------------------------------------------------------------------------------------------|
 | `DOCKGUI_STACKS_DIR`          | `/opt/stacks` | Folder that holds one folder per stack                                                                            |
-| `DOCKGUI_DATA_DIR`            | `/data`       | Session secret, and the admin password hash if set at first login                                                 |
+| `DOCKGUI_DATA_DIR`            | `/data`       | Session secret, the admin password hash if set at first login, and the settings file                              |
 | `DOCKGUI_PORT`                | `5080`        | Port to listen on (plain HTTP; TLS is the reverse proxy's job)                                                    |
 | `DOCKGUI_PUBLIC_URL`          |               | The address people type. Required for OIDC                                                                        |
 | `DOCKGUI_OIDC_ISSUER`         |               | Discovery URL of the provider. Setting it turns OIDC on                                                           |
@@ -50,6 +50,25 @@ Create a password hash (it contains no `$`, so it is safe in a compose file):
 ```bash
 docker compose run --rm dockgui hash-password
 ```
+
+### Settings file
+
+Every setting except the data folder can also come from `dockgui.yml` in the data folder. DockGUI creates that file at its first start, as a copy of [dockgui.yml](dockgui.yml): it names every setting and sets none. A file that is there is never changed. Edit it, then restart DockGUI:
+
+```bash
+docker compose exec dockgui vi /data/dockgui.yml
+```
+
+```bash
+docker compose restart dockgui
+```
+
+To put a file you prepared elsewhere in its place, use `docker compose cp dockgui.yml dockgui:/data/dockgui.yml`.
+
+- The names are those of the variables, in lower case and without `DOCKGUI_`: `oidc_group` for `DOCKGUI_OIDC_GROUP`.
+- A value in the file wins over the variable. With `null`, or with the line left out, the variable applies, or else the default.
+- `""` switches a setting off, even if the variable sets it.
+- DockGUI reads the file when it starts, and does not start if the file names a setting it does not know.
 
 ## Update checks
 

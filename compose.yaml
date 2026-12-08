@@ -1,4 +1,5 @@
 # Runs DockGUI itself. Every setting is an environment variable here; there is no settings screen.
+# The same settings can come from a file instead, which wins over the variables: see dockgui.yml.
 services:
   dockgui:
     # Built by GitHub Actions on every push to main. To run your own checkout instead, replace this line with `build: .`
@@ -11,6 +12,7 @@ services:
       # Use the same path on both sides. If they differ, DockGUI still starts, but warns on every
       # stack with a relative bind mount (./data:/data), because Docker resolves those on the host.
       - /opt/stacks:/opt/stacks
+      # Also the place of the settings file, /data/dockgui.yml. DockGUI creates it at its first start, with nothing set.
       - data:/data
       # For update checks on private images: the host's registry logins, read-only. Only plain
       # `auths` entries are used; logins kept in a credential store cannot be read from in here.

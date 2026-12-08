@@ -1,0 +1,35 @@
+# Settings for DockGUI as a file: dockgui.yml in its data folder, next to session-secret.
+# DockGUI puts this file there at its first start, with nothing set.
+#
+# A value here wins over the environment variable of the same name: oidc_group over DOCKGUI_OIDC_GROUP.
+# null, or a line left out: the variable applies, or else the default shown behind the line.
+# "": the setting is off, even if the variable sets it.
+# DockGUI reads this file when it starts, so restart it after a change.
+# The data folder itself (DOCKGUI_DATA_DIR) cannot be set here.
+
+stacks_dir: null            # /opt/stacks
+port: null                  # 5080
+
+# Needed for OIDC: the address people type, without a trailing slash.
+public_url: null            # https://dockgui.example.com
+oidc_issuer: null           # https://auth.example.com/application/o/dockgui/
+oidc_client_id: null
+oidc_client_secret: null
+# Only members of this group get in.
+oidc_group: null
+oidc_group_claim: null      # groups
+
+# The local admin is the break-glass account. Without a hash, the first login sets the password.
+# Create one with: docker compose run --rm dockgui hash-password
+admin_password_hash: null
+hide_local_login: null      # false
+
+# How often the registries are asked whether images have changed, in hours. 0: only on "Check now".
+update_check_hours: null    # 6
+
+# Setting the broker's address tells Home Assistant about updates over MQTT (auto-discovery).
+mqtt_url: null              # mqtt://mosquitto:1883
+mqtt_username: null
+mqtt_password: null
+# Lets the Install button in Home Assistant pull and redeploy a stack.
+mqtt_install: null          # false

@@ -1,6 +1,6 @@
 // Entry point: `serve` (default) or `hash-password`.
 import { hashPassword } from './auth.ts'
-import { loadConfig } from './config.ts'
+import { createSettingsFile, loadConfig } from './config.ts'
 import { createEngine } from './engine/index.ts'
 import { createApp } from './http.ts'
 import { startMqtt } from './mqtt.ts'
@@ -42,6 +42,11 @@ if (command === 'hash-password') {
   console.log(await hashPassword(password))
 } else if (command === 'serve') {
   const config = loadConfig()
+  try {
+    createSettingsFile(config.dataDir)
+  } catch (e) {
+    console.warn(`Could not put an empty settings file into the data folder: ${(e as Error).message}`) // a convenience, so no reason not to start
+  }
   const engine = await createEngine({ stacksDir: config.stacksDir, dataDir: config.dataDir, updateCheckHours: config.updateCheckHours })
   const server = await createApp(config, engine)
   const broker = config.mqtt ? startMqtt(config.mqtt, engine, { version: config.version, publicUrl: config.publicUrl }) : null

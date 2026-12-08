@@ -2,8 +2,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
 import { cookie, createAdmin, createLimiter, createSigner, hashPassword, loadSecret, readCookie, verifyPassword } from '../src/auth.ts'
-import { loadConfig } from '../src/config.ts'
+import { createSettingsFile, loadConfig } from '../src/config.ts'
 
 const tmp = () => fs.mkdtemp(path.join(os.tmpdir(), 'dockgui-test-'))
 
@@ -122,5 +123,57 @@ describe('configuration', () => {
     expect(() => loadConfig({ DOCKGUI_OIDC_ISSUER: 'https://a.example', DOCKGUI_OIDC_CLIENT_ID: 'id' })).toThrow(/DOCKGUI_PUBLIC_URL/)
     expect(() => loadConfig({ DOCKGUI_OIDC_ISSUER: 'https://a.example', DOCKGUI_PUBLIC_URL: 'https://b.example' })).toThrow(/CLIENT_ID/)
     expect(() => loadConfig({ DOCKGUI_PORT: 'eighty' })).toThrow()
+  })
+})
+
+describe('settings file', () => {
+  // dockgui.yml in the data folder, next to the session secret.
+  const withFile = async (yaml: string, variables: Record<string, string> = {}) => {
+    const dataDir = await tmp()
+    await fs.writeFile(path.join(dataDir, 'dockgui.yml'), yaml)
+    return loadConfig({ ...variables, DOCKGUI_DATA_DIR: dataDir })
+  }
+
+  it('wins over the environment variable of the same name', async () => {
+    const config = await withFile('port: 6000\nstacks_dir: /srv/stacks\n', { DOCKGUI_PORT: '5080', DOCKGUI_UPDATE_CHECK_HOURS: '12' })
+    expect(config).toMatchObject({ port: 6000, stacksDir: '/srv/stacks', updateCheckHours: 12 })
+  })
+  it('ignores a value set to null', async () => {
+    const config = await withFile('port: null\nupdate_check_hours: ~\nstacks_dir:\n', { DOCKGUI_PORT: '7000', DOCKGUI_UPDATE_CHECK_HOURS: '12' })
+    expect(config).toMatchObject({ port: 7000, updateCheckHours: 12, stacksDir: '/opt/stacks' })
+  })
+  it('switches a setting off with an empty value, as an empty variable does', async () => {
+    const config = await withFile('mqtt_username: ""\n', { DOCKGUI_MQTT_URL: 'mqtt://broker:1883', DOCKGUI_MQTT_USERNAME: 'u' })
+    expect(config.mqtt).toEqual({ url: 'mqtt://broker:1883', username: undefined, password: undefined, install: false })
+  })
+  it('takes a value as it is written, not as the number YAML reads into it', async () => {
+    const config = await withFile('mqtt_url: mqtt://broker:1883\nmqtt_username: 12345678901234567890\nmqtt_password: 0123\nmqtt_install: true\nupdate_check_hours: 0.5\n')
+    expect(config.mqtt).toEqual({ url: 'mqtt://broker:1883', username: '12345678901234567890', password: '0123', install: true })
+    expect(config.updateCheckHours).toBe(0.5)
+  })
+  it('refuses a name it does not know, a value that is not a single one, and broken YAML', async () => {
+    await expect(withFile('prot: 6000\n')).rejects.toThrow(/dockgui\.yml: unknown setting "prot"/)
+    await expect(withFile('port: [6000]\n')).rejects.toThrow(/dockgui\.yml: "port"/)
+    await expect(withFile('- port\n')).rejects.toThrow(/dockgui\.yml/)
+    await expect(withFile('port: [\n')).rejects.toThrow(/dockgui\.yml/)
+  })
+  it('refuses to move the data folder it is read from', async () => {
+    await expect(withFile('data_dir: /elsewhere\n')).rejects.toThrow(/dockgui\.yml: "data_dir"/)
+  })
+  it('is created with nothing set when the data folder has none', async () => {
+    const dataDir = path.join(await tmp(), 'data') // the folder itself may be missing at the first start
+    createSettingsFile(dataDir)
+    const file = path.join(dataDir, 'dockgui.yml')
+    const created: Record<string, unknown> = parse(await fs.readFile(file, 'utf8'))
+    expect(Object.keys(created)).toContain('oidc_issuer')
+    expect(Object.values(created).filter((value) => value !== null)).toEqual([])
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600) // it will hold secrets, like its neighbours
+    expect(loadConfig({ DOCKGUI_DATA_DIR: dataDir, DOCKGUI_PORT: '7000' })).toMatchObject({ stacksDir: '/opt/stacks', port: 7000, oidc: null, mqtt: null, updateCheckHours: 6 })
+  })
+  it('is left alone when it is there', async () => {
+    const dataDir = await tmp()
+    await fs.writeFile(path.join(dataDir, 'dockgui.yml'), 'port: 6000\n')
+    createSettingsFile(dataDir)
+    expect(await fs.readFile(path.join(dataDir, 'dockgui.yml'), 'utf8')).toBe('port: 6000\n')
   })
 })

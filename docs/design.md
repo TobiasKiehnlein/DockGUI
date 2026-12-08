@@ -18,7 +18,7 @@ It keeps Dockge's layout and its files-on-disk model, and fixes what Dockge lack
 1. **Files on disk are the only source of truth.** A stack is a folder with a compose file and an optional `.env`. There is no database of stacks. Edits made outside the UI (an editor, git) are picked up.
 2. **Tool off, nothing lost.** DockGUI only runs commands a person could type, with no hidden preprocessing of compose files. Shutting it down leaves every stack manageable with the plain `docker` CLI.
 3. **Show the work.** Every state-changing action is a `docker` CLI command, and every such command is visible in the UI.
-4. **Configured like everything else.** All settings are environment variables in DockGUI's own compose file. There is no settings screen.
+4. **Configured like everything else.** All settings are environment variables in DockGUI's own compose file, or lines in one YAML file in its data folder. There is no settings screen.
 
 ## Architecture
 
@@ -247,7 +247,16 @@ Every setting is an env var with the prefix `DOCKGUI_`; exact names are fixed in
 - update-check interval in hours (default 6; 0 means only on request)
 - MQTT broker address, user name and password, and whether Home Assistant may install updates
 
-The data folder holds only what must survive restarts: the admin hash if set at first login, the session secret, and the update-check cache.
+Every setting but the data folder can also be set in `dockgui.yml` in the data folder, under the variable's name in lower case and without the prefix (`oidc_group`). The file is read once, at start.
+
+- A value in the file wins over the variable. A value of `null` is ignored, so a file that names every setting and sets none changes nothing; `dockgui.yml` in the repository is that file.
+- An empty value (`""`) means "not set", as an empty variable does, and so switches off what the variable sets.
+- A value is taken as the text that was written, not as the number YAML reads into it: a password `0123` stays `0123`.
+- A name the file does not know, a list or a map as a value, and broken YAML each stop DockGUI at start, with the file and the name in the message.
+- The data folder cannot be set in the file, because the file is found through it.
+- At start, DockGUI writes that empty file into the data folder if none is there, so there is one to edit. It never changes a file that is there. If it cannot write the file, it says so and starts anyway.
+
+The data folder holds only what must survive restarts: the admin hash if set at first login, the session secret, and the update-check cache. The settings file is the one thing in it that a person writes.
 
 The UI is English only.
 

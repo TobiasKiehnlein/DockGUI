@@ -1,5 +1,8 @@
 // Every setting is an environment variable. The names here are the fixed ones.
+// dockgui.yml in the data folder can set each of them too, and wins: `oidc_group` in it is DOCKGUI_OIDC_GROUP.
+import fs from 'node:fs'
 import path from 'node:path'
+import { isMap, isScalar, parseDocument } from 'yaml'
 import { z } from 'zod'
 
 const flag = z.enum(['true', 'false', '1', '0']).default('false').transform((v) => v === 'true' || v === '1')
@@ -29,9 +32,57 @@ const env = z.object({
 
 export type Config = ReturnType<typeof loadConfig>
 
+const FILE = 'dockgui.yml'
+// The file with nothing set: at the top of the repository, and beside the server in the image (see the Dockerfile).
+const EMPTY_FILE = path.resolve(import.meta.dirname, '../..', FILE)
+
+/** Puts the settings file with nothing set into the data folder, so there is one to edit. Never touches one that is there. */
+export function createSettingsFile(dataDir: string) {
+  fs.mkdirSync(dataDir, { recursive: true })
+  try {
+    fs.writeFileSync(path.join(dataDir, FILE), fs.readFileSync(EMPTY_FILE), { flag: 'wx', mode: 0o600 })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  }
+}
+
+/**
+ * The settings file as environment variables: `oidc_group: admins` gives DOCKGUI_OIDC_GROUP=admins.
+ * A value set to null is left out, so the variable or the default applies. No file: no settings.
+ */
+function readSettingsFile(file: string): Record<string, string> {
+  let text: string
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw e
+  }
+  const fail = (message: string): never => {
+    throw new Error(`${file}: ${message}`)
+  }
+  const doc = parseDocument(text)
+  if (doc.errors[0]) fail(doc.errors[0].message)
+  if (doc.contents === null) return {} // empty, or comments only
+  if (!isMap(doc.contents)) return fail('expected lines of "name: value"')
+  const settings: Record<string, string> = {}
+  for (const { key, value } of doc.contents.items) {
+    const name = `DOCKGUI_${String(key).toUpperCase()}`
+    if (!Object.hasOwn(env.shape, name)) fail(`unknown setting "${key}"`)
+    if (name === 'DOCKGUI_DATA_DIR') fail(`"${key}" cannot be set here, because this file is in the data folder`)
+    if (!isScalar(value)) return fail(`"${key}" must be a single value`)
+    // The text as written, not what YAML reads into it: the password 0123 must not become the number 123.
+    if (value.value !== null) settings[name] = value.source ?? String(value.value)
+  }
+  return settings
+}
+
 export function loadConfig(source: Record<string, string | undefined> = process.env) {
-  // A variable set to nothing in a compose file means "not set".
-  const set = Object.fromEntries(Object.entries(source).filter(([k, v]) => k.startsWith('DOCKGUI_') && v !== undefined && v !== ''))
+  // The file is dockgui.yml in the data folder, which is therefore the one setting it cannot hold. It wins over the environment.
+  const dataDir = env.shape.DOCKGUI_DATA_DIR.parse(source.DOCKGUI_DATA_DIR || undefined)
+  const merged = { ...source, ...readSettingsFile(path.join(dataDir, FILE)) }
+  // A variable set to nothing in a compose file means "not set", and so does "" in the settings file.
+  const set = Object.fromEntries(Object.entries(merged).filter(([k, v]) => k.startsWith('DOCKGUI_') && v !== undefined && v !== ''))
   const e = env.parse(set)
   const fail = (message: string): never => {
     throw new Error(message)

@@ -17,6 +17,8 @@ COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 COPY --from=build /out /app/server
 COPY --from=build /src/web/dist /app/web/dist
+# The settings file with nothing set, which DockGUI puts into the data folder at its first start.
+COPY dockgui.yml /app/dockgui.yml
 ENV NODE_ENV=production
 # The pipeline passes the version it gives this build; a build by hand is "dev". Shown in the UI.
 ARG VERSION=dev
