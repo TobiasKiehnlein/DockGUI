@@ -48,7 +48,8 @@ export type StackDir = {
   composeFile: string
   version: string // of the compose file and `.env`
   compose: string
-  marker: Mode | null // what `.dockgui.yaml` says, if it is there
+  marker: Mode | null // the mode `.dockgui.yaml` names, if it is there
+  autoUpdate?: boolean // `.dockgui.yaml` says to install updates unasked
   markerStamp?: string
 }
 export type Mount = { Source: string; Destination: string }
@@ -136,6 +137,13 @@ export function mapToHost(mounts: Mount[], dir: string): string | null {
 }
 
 export type Self = { id: string; stacksDir: string; hostStacksDir: string | null }
+
+/**
+ * Whether a check is followed by an update of this stack: it was asked for, a newer image is waiting,
+ * and no update is on its way. Not while the stack is stopped: updating would start it.
+ */
+export const autoUpdateDue = (s: Stack): boolean =>
+  s.autoUpdate && !s.updating && (s.status === 'running' || s.status === 'partial') && s.services.some((v) => v.update?.status === 'available')
 
 export const containerName = (c: Container) => (c.Names[0] ?? c.Id.slice(0, 12)).replace(/^\//, '')
 const publishedPorts = (ports: { PublicPort?: number; PublishedPort?: number }[] | null | undefined) =>
@@ -322,7 +330,7 @@ export function buildStacks(
       warnings.push(`This stack is set to compose, but its file uses keys meant for swarm: ${decl.signals.swarm.join(', ')}. Compose ignores or rejects them.`)
     if (summary.deployedAs && summary.deployedAs !== mode)
       warnings.push(`This stack is set to ${mode}, but Docker is running it as a ${summary.deployedAs === 'swarm' ? 'swarm stack' : 'Compose project'}. Stop it before deploying it the other way.`)
-    return { name: d.name, managed: true, self: isSelf(d.name), dir: d.dir, composeFile: d.composeFile, version: d.version, mode, modeSource: source, warnings, updating: updates.updating.has(d.name), ...summary }
+    return { name: d.name, managed: true, self: isSelf(d.name), dir: d.dir, composeFile: d.composeFile, version: d.version, mode, modeSource: source, warnings, updating: updates.updating.has(d.name), autoUpdate: !!d.autoUpdate, ...summary }
   })
 
   const folders = new Set(dirs.map((d) => d.name))
@@ -340,6 +348,7 @@ export function buildStacks(
       modeSource: 'running',
       warnings: [],
       updating: false,
+      autoUpdate: false,
       ...summary,
     }
   })

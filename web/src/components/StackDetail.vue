@@ -222,6 +222,8 @@ function updateNote(svc: Service): string {
   return 'Not checked for updates yet.'
 }
 
+const setAutoUpdate = (enabled: boolean) => attempt(() => api.stacks.setAutoUpdate.mutate({ host: HOST, stack: name, enabled }))
+
 /** One line per instance: every swarm task with its node, and the containers of a scaled Compose service. */
 const rows = (svc: Service) => (isSwarm(svc) || svc.instances.length > 1 ? svc.instances : [])
 function instanceState(i: Instance): { tone: string; detail: string } {
@@ -282,6 +284,22 @@ watch(
           </span>
         </template>
         <span v-else-if="host.manager && stack.mode === 'swarm'" class="pill off">Swarm stack</span>
+        <!-- Where DockGUI can update: a stack it has the file of, and itself only as a Compose project. -->
+        <button
+          v-if="stack.managed && (!stack.self || canSelfUpdate)"
+          class="pill"
+          :class="stack.autoUpdate ? 'ok' : 'off'"
+          :aria-pressed="stack.autoUpdate"
+          :disabled="sending"
+          :title="
+            stack.autoUpdate
+              ? 'When an update check finds a newer image, DockGUI pulls and redeploys this stack by itself. Not while the stack is stopped. Click to switch this off.'
+              : 'Click to have DockGUI update this stack by itself whenever an update check finds a newer image.'
+          "
+          @click="setAutoUpdate(!stack.autoUpdate)"
+        >
+          Auto-update {{ stack.autoUpdate ? 'on' : 'off' }}
+        </button>
         <p class="path" :title="stack.dir ?? undefined">{{ stack.dir ?? 'Started outside the stacks folder' }}</p>
       </div>
       <div class="actions" :title="stack.self ? 'DockGUI can update itself, but not stop, restart or redeploy itself. Use the docker CLI on the host for those.' : undefined">

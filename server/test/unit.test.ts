@@ -1,7 +1,10 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { envNames, parseValidation, steps } from '../src/engine/commands.ts'
 import { demuxer, toUnix } from '../src/engine/docker.ts'
-import { dirOf } from '../src/engine/files.ts'
+import { create, dirOf, scan, writeMarker } from '../src/engine/files.ts'
 import { buildStacks, declared, mapToHost, type Container, type StackDir } from '../src/engine/model.ts'
 import { createRunner } from '../src/engine/runner.ts'
 import { stackName } from '../src/schema.ts'
@@ -88,6 +91,36 @@ describe('stack names', () => {
   it('cannot be used to leave the stacks folder', () => {
     expect(dirOf('/opt/stacks', 'ok')).toBe('/opt/stacks/ok')
     for (const bad of ['..', '../etc', 'a/../../b', '/etc']) expect(() => dirOf('/opt/stacks', bad)).toThrow()
+  })
+})
+
+describe('the marker file', () => {
+  it('holds the mode and auto-update side by side, and is gone when it has nothing left to say', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dockgui-marker-'))
+    const file = () => fs.readFile(path.join(root, 'a', '.dockgui.yaml'), 'utf8').catch(() => null)
+    const read = async () => (await scan(root))[0]
+    try {
+      await create(root, 'a', null)
+      expect(await read()).toMatchObject({ marker: null, autoUpdate: false })
+      await writeMarker(root, 'a', { autoUpdate: true })
+      expect(await read()).toMatchObject({ marker: null, autoUpdate: true }) // choosing auto-update settles no mode
+      await writeMarker(root, 'a', { mode: 'swarm' })
+      expect(await read()).toMatchObject({ marker: 'swarm', autoUpdate: true })
+      expect(await file()).toContain('mode: swarm\n')
+      expect(await file()).toContain('auto_update: true\n')
+      await writeMarker(root, 'a', { mode: 'compose' })
+      expect(await read()).toMatchObject({ marker: 'compose', autoUpdate: true })
+      await writeMarker(root, 'a', { autoUpdate: false })
+      expect(await read()).toMatchObject({ marker: 'compose', autoUpdate: false })
+      expect(await file()).not.toContain('auto_update')
+      // Only `true` switches it on: anything else a person might have typed leaves it off.
+      await fs.writeFile(path.join(root, 'a', '.dockgui.yaml'), 'auto_update: "yes"\n')
+      expect(await read()).toMatchObject({ marker: null, autoUpdate: false })
+      await writeMarker(root, 'a', { autoUpdate: false })
+      expect(await file()).toBe(null)
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
   })
 })
 

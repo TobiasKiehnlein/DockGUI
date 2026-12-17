@@ -62,6 +62,7 @@ export const stack = z.object({
   status: z.enum(['running', 'partial', 'stopped', 'down']),
   running: z.number(), // services with at least one running instance
   updating: z.boolean(), // an update of this stack is queued or running
+  autoUpdate: z.boolean(), // every update check is followed by an update, if it found a newer image
   services: z.array(service),
   warnings: z.array(z.string()),
 })
@@ -192,6 +193,7 @@ export const hostInput = z.object({ host: hostId })
 export const stackInput = hostInput.extend({ stack: z.string().min(1) })
 export const createInput = hostInput.extend({ name: stackName, mode: mode.optional() })
 export const modeInput = hostInput.extend({ stack: stackName, mode })
+export const autoUpdateInput = hostInput.extend({ stack: stackName, enabled: z.boolean() })
 export const scaleInput = stackInput.extend({ service: z.string().min(1), replicas: z.number().int().min(0).max(1000) })
 export const saveInput = hostInput.extend({ stack: stackName, compose: z.string(), env: z.string() })
 export const actionInput = stackInput.extend({ action: z.enum(['start', 'stop', 'restart', 'update']) })

@@ -54,7 +54,7 @@ Every read from the Docker API has a time limit of 10 seconds: for the answer to
   <name>/
     compose.yaml      # also accepted: compose.yml, docker-compose.yml, docker-compose.yaml
     .env              # optional
-    .dockgui.yaml     # optional marker: compose or swarm, written on a swarm manager
+    .dockgui.yaml     # optional marker: compose or swarm (written on a swarm manager), and auto_update
 ```
 
 - The layout is Dockge's, so both tools can point at the same folder.
@@ -267,7 +267,8 @@ The UI is English only.
 - Runs every 6 hours (configurable), plus a "check now" button.
 - Skips images pinned by digest and images built locally. A service opts out with the label `dockgui.update-check=false`.
 - A badge appears on the stack and the service; its button pulls and redeploys.
-- DockGUI never installs an update by itself.
+- DockGUI installs an update by itself only for a stack that asks for it: `auto_update: true` in its `.dockgui.yaml`, set with the Auto-update switch on the stack's page. Every check, scheduled or "check now", then queues the Update action for such a stack if it runs and a service has a newer image. A stopped stack is left alone, because updating would start it. The activity list names `auto-update` as who ran the commands.
+- Not built: giving up. An update that leaves the newer image waiting (the pull fails) is tried again at every check.
 - A stopped stack shows its updates like any other, unless that is switched off (`DOCKGUI_UPDATE_HIDE_STOPPED`). Then its services with a newer image have the state `hidden` in place of `available`: no badge on the stack or the service, and the stack reads "Stopped". Its tags are still asked about, so the update shows the moment the stack runs. Only a Compose stack can be stopped; one that runs in part shows its updates.
 - The state is set where the stack list is built, so every reader of the list agrees: the pages and Home Assistant.
 - Not built: a wait before hiding. A stack that is stopped for a moment only (a restart, a reboot of the host) hides its update and shows it again, which Home Assistant takes for a new update.

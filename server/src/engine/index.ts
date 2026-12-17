@@ -10,7 +10,7 @@ import type { LogLine, Mode, PruneKind, Snapshot, Stack, StackFiles, Validation 
 import { envNames, exportedEnv, parseValidation, scaleStep, steps, type Action, type Step, type Target } from './commands.ts'
 import { createDocker } from './docker.ts'
 import * as files from './files.ts'
-import { buildStacks, mapToHost, NAMESPACE, PROJECT, type Container, type LocalImage, type Self, type StackDir, type Swarm, type UpdateInputs } from './model.ts'
+import { autoUpdateDue, buildStacks, mapToHost, NAMESPACE, PROJECT, type Container, type LocalImage, type Self, type StackDir, type Swarm, type UpdateInputs } from './model.ts'
 import { buildCacheUsage, CLEANUPS, imageUsage, listImages, listNetworks, listVolumes, volumeUsage, type StackOf } from './objects.ts'
 import { createRegistry, loadCredentials, parseImage } from './registry.ts'
 import { createRunner, type Meta } from './runner.ts'
@@ -28,6 +28,7 @@ export type Engine = Awaited<ReturnType<typeof createEngine>>
 
 // bash where the image has it, sh otherwise
 const SHELL = ['/bin/sh', '-c', 'command -v bash >/dev/null 2>&1 && exec bash; exec sh']
+const AUTO_UPDATE = 'auto-update' // who the activity list names for an update nobody pressed a button for
 const byTime = (a: LogLine, b: LogLine) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)
 
 /**
@@ -246,8 +247,15 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
         if (result?.exitCode !== 0) throw new EngineError('CONFLICT', 'The stopped containers could not be removed. The command is in the activity list.')
       }
     }
-    await files.writeMarker(stacksDir, name, mode)
+    await files.writeMarker(stacksDir, name, { mode })
     await refresh()
+  }
+
+  /** Choose whether every update check is followed by an update of this stack. */
+  async function setAutoUpdate(name: string, enabled: boolean): Promise<void> {
+    await findManaged(name)
+    await files.writeMarker(stacksDir, name, { autoUpdate: enabled })
+    await refresh(false)
   }
 
   // ---- actions ----
@@ -290,7 +298,7 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
     // Deploying settles a guessed mode: from here on it is the user's choice.
     const stack = await find(name)
     if (snapshot.manager && stack.modeSource !== 'marker') {
-      await files.writeMarker(stacksDir, name, stack.mode)
+      await files.writeMarker(stacksDir, name, { mode: stack.mode })
       await refresh(false)
     }
     await act(name, 'deploy', user)
@@ -376,7 +384,8 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
     } catch {} // no cache yet, or one we cannot read: start over
 
   /**
-   * Ask the registries what every tag in use points to now. Never pulls and never deploys.
+   * Ask the registries what every tag in use points to now. Pulls and deploys nothing, except for
+   * the stacks that are set to update themselves: those are updated if a newer image was found.
    * One image that cannot be checked is recorded as failed and does not stop the others.
    */
   function checkUpdates(): Promise<void> {
@@ -416,6 +425,12 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
         checking = null
         await refresh(false).catch(() => {})
       }
+      // Only after a check that went through, and once watchers have been told it is over.
+      // Queued like a press on Update, so nothing here waits for the update itself.
+      // ponytail: an update that leaves the newer image waiting (the pull fails, say) is tried again
+      // at every check. Give up after a few tries if that ever fills the activity list.
+      for (const s of (await refresh(false)).stacks)
+        if (autoUpdateDue(s)) await act(s.name, 'update', AUTO_UPDATE).catch((e) => console.error(`Could not update ${s.name} after the update check: ${(e as Error).message}`))
     })()
     return checking
   }
@@ -561,6 +576,7 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
     save,
     validate,
     setMode,
+    setAutoUpdate,
     deploy,
     act,
     remove,

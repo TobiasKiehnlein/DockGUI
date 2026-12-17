@@ -73,9 +73,10 @@ To put a file you prepared elsewhere in its place, use `docker compose cp dockgu
 
 ## Update checks
 
-DockGUI asks the registries whether the images in use have changed: it compares the digest of each running image with the digest its tag points to now. It does this every 6 hours and when you press "Check now". A stack with a newer image gets an "Update" badge; its Update button pulls and redeploys. DockGUI never installs an update by itself.
+DockGUI asks the registries whether the images in use have changed: it compares the digest of each running image with the digest its tag points to now. It does this every 6 hours and when you press "Check now". A stack with a newer image gets an "Update" badge; its Update button pulls and redeploys. DockGUI installs an update by itself only for a stack whose "Auto-update" switch is on.
 
 - Not checked: images pinned to a digest, images built on the host, and services labelled `dockgui.update-check=false`.
+- Auto-update is a switch on the stack's page, off by default and kept as `auto_update: true` in the stack's `.dockgui.yaml`. With it on, every check (scheduled or "Check now") that finds a newer image is followed by what the Update button does. A stopped stack is left alone, because updating would start it.
 - A check that fails (registry down, rate limit, no access) shows as "Check failed" with the reason, never as an update.
 - Stacks that DockGUI does not manage are checked too. They get the badge but no button.
 - With `DOCKGUI_UPDATE_HIDE_STOPPED=true`, a stack that is stopped shows no update: it is listed as "Stopped", without the badge. The registries are still asked about its images, so the badge is back as soon as the stack runs.

@@ -89,7 +89,7 @@ const dotState = (s: Stack) => (s.status === 'running' || s.status === 'partial'
       <span v-if="host.updates.checking">Checking for updates…</span>
       <span v-else-if="host.updates.checkedAt" :title="host.updates.everyHours ? `Checked every ${host.updates.everyHours} hours` : 'Checked only when you ask'">Updates checked {{ ago(host.updates.checkedAt, now) }}</span>
       <span v-else>Updates not checked yet</span>
-      <button class="link" :disabled="host.updates.checking" title="Ask the registries now whether the images in use have changed. Nothing is pulled." @click="checkNow">Check now</button>
+      <button class="link" :disabled="host.updates.checking" title="Ask the registries now whether the images in use have changed. Nothing is pulled, except for stacks with auto-update on." @click="checkNow">Check now</button>
       <span v-if="failedChecks.length && !host.updates.checking" class="failed" :title="failedChecks.join('\n')">{{ failedChecks.length }} could not be checked</span>
     </p>
     <div v-if="reconnecting" class="pill warn self-start">Reconnecting…</div>

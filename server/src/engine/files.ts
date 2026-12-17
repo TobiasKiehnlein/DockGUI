@@ -8,7 +8,8 @@ import type { StackDir } from './model.ts'
 // Compose's own order of preference.
 const COMPOSE_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml']
 
-// A marker only records a choice someone made. Without one, the mode is worked out (see model.ts).
+// A marker only records choices someone made: how the stack is deployed, and whether it updates itself.
+// Without a mode in it, the mode is worked out (see model.ts).
 const MARKER = '.dockgui.yaml'
 
 /** The first compose file of a new stack. Each mode gets keys it understands. */
@@ -61,7 +62,8 @@ export async function scan(stacksDir: string, cache = new Map<string, StackDir>(
       const hit = cache.get(name)
       if (hit && hit.version === at.version && hit.composeFile === at.composeFile && hit.markerStamp === at.markerStamp) return hit
       const compose = await fs.readFile(path.join(dir, at.composeFile), 'utf8').catch(() => '')
-      return { name, dir, ...at, compose, marker: await readMarker(dir) }
+      const marker = await readMarker(dir)
+      return { name, dir, ...at, compose, marker: marker.mode, autoUpdate: marker.autoUpdate }
     }),
   )
   const dirs = found.filter((d): d is StackDir => !!d)
@@ -81,17 +83,30 @@ export async function read(stacksDir: string, name: string): Promise<StackFiles>
   return { composeFile: at.composeFile, version: at.version, compose, env }
 }
 
-async function readMarker(dir: string): Promise<Mode | null> {
+type Marker = { mode: Mode | null; autoUpdate: boolean }
+
+async function readMarker(dir: string): Promise<Marker> {
+  let doc: { mode?: unknown; auto_update?: unknown } | null = null
   try {
-    return modeSchema.parse(parse(await fs.readFile(path.join(dir, MARKER), 'utf8'))?.mode)
-  } catch {
-    return null // no marker, or one that says nothing we understand
-  }
+    doc = parse(await fs.readFile(path.join(dir, MARKER), 'utf8'))
+  } catch {} // no marker, or one that is not YAML
+  // A line that says nothing we understand counts as not there.
+  return { mode: modeSchema.safeParse(doc?.mode).data ?? null, autoUpdate: doc?.auto_update === true }
 }
 
-/** Record how the stack is deployed. Written only when someone deploys or confirms. */
-export async function writeMarker(stacksDir: string, name: string, mode: Mode): Promise<void> {
-  await fs.writeFile(path.join(dirOf(stacksDir, name), MARKER), `# How DockGUI deploys this stack: compose or swarm.\nmode: ${mode}\n`)
+/**
+ * Record a choice: how the stack is deployed (written only when someone deploys or confirms), or
+ * whether it updates itself. What the marker says about the other is kept.
+ */
+export async function writeMarker(stacksDir: string, name: string, change: Partial<Marker>): Promise<void> {
+  const dir = dirOf(stacksDir, name)
+  const { mode, autoUpdate } = { ...(await readMarker(dir)), ...change }
+  const text =
+    (mode ? `# How DockGUI deploys this stack: compose or swarm.\nmode: ${mode}\n` : '') +
+    (autoUpdate ? `# DockGUI installs updates for this stack by itself, after each update check.\nauto_update: true\n` : '')
+  // With nothing left to say there is no marker, as before anyone chose.
+  if (text) await fs.writeFile(path.join(dir, MARKER), text)
+  else await fs.rm(path.join(dir, MARKER), { force: true })
 }
 
 /** Writes only what changed, so an untouched file keeps its timestamp. An empty `.env` is no `.env`. */
@@ -112,5 +127,5 @@ export async function create(stacksDir: string, name: string, mode: Mode | null)
   await fs.mkdir(stacksDir, { recursive: true })
   await fs.mkdir(dir) // fails if the folder exists
   await fs.writeFile(path.join(dir, COMPOSE_FILES[0]!), STARTER[mode ?? 'compose'])
-  if (mode) await writeMarker(stacksDir, name, mode)
+  if (mode) await writeMarker(stacksDir, name, { mode })
 }

@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadConfig } from '../src/config.ts'
-import { buildStacks, type Container, type LocalImage, type StackDir, type Swarm, type SwarmService, type UpdateInputs } from '../src/engine/model.ts'
+import { autoUpdateDue, buildStacks, type Container, type LocalImage, type StackDir, type Swarm, type SwarmService, type UpdateInputs } from '../src/engine/model.ts'
 import { createRegistry, loadCredentials, parseImage, RegistryError } from '../src/engine/registry.ts'
 import { evaluate, trackingKey, versionText, type Candidate, type Remotes } from '../src/engine/updates.ts'
 import { mqttMessages, topics } from '../src/mqtt.ts'
@@ -384,30 +384,48 @@ describe('settings for updates and MQTT', () => {
   })
 })
 
-describe('messages for Home Assistant', () => {
-  const service = (name: string, update: Stack['services'][number]['update']): Stack['services'][number] => ({ name, image: 'x', ports: [], replicas: null, update, instances: [] })
-  const stack = (o: Partial<Stack> = {}): Stack => ({
-    name: 'paperless',
-    managed: true,
-    self: false,
-    dir: '/opt/stacks/paperless',
-    composeFile: 'compose.yaml',
-    version: 'v',
-    mode: 'compose',
-    modeSource: 'host',
-    deployedAs: 'compose',
-    status: 'running',
-    running: 2,
-    updating: false,
-    warnings: [],
-    services: [
-      service('webserver', { status: 'available', image: 'ghcr.io/paperless-ngx/paperless-ngx:2.13', detail: '', installed: OLD, latest: NEW, checkedAt: 1 }),
-      service('db', { status: 'current', image: 'postgres:16', detail: '', installed: OLD, latest: OLD, checkedAt: 1 }),
-      service('broker', { status: 'skipped', image: `redis@${OLD}`, detail: 'Pinned to a digest', installed: OLD, latest: null, checkedAt: null }),
-      service('idle', null),
-    ],
-    ...o,
+const service = (name: string, update: Stack['services'][number]['update']): Stack['services'][number] => ({ name, image: 'x', ports: [], replicas: null, update, instances: [] })
+const stack = (o: Partial<Stack> = {}): Stack => ({
+  name: 'paperless',
+  managed: true,
+  self: false,
+  dir: '/opt/stacks/paperless',
+  composeFile: 'compose.yaml',
+  version: 'v',
+  mode: 'compose',
+  modeSource: 'host',
+  deployedAs: 'compose',
+  status: 'running',
+  running: 2,
+  updating: false,
+  autoUpdate: false,
+  warnings: [],
+  services: [
+    service('webserver', { status: 'available', image: 'ghcr.io/paperless-ngx/paperless-ngx:2.13', detail: '', installed: OLD, latest: NEW, checkedAt: 1 }),
+    service('db', { status: 'current', image: 'postgres:16', detail: '', installed: OLD, latest: OLD, checkedAt: 1 }),
+    service('broker', { status: 'skipped', image: `redis@${OLD}`, detail: 'Pinned to a digest', installed: OLD, latest: null, checkedAt: null }),
+    service('idle', null),
+  ],
+  ...o,
+})
+
+describe('auto-update', () => {
+  it('follows a check only where it was asked for and a newer image is waiting', () => {
+    expect(autoUpdateDue(stack({ autoUpdate: true }))).toBe(true)
+    expect(autoUpdateDue(stack({ autoUpdate: true, status: 'partial' }))).toBe(true)
+    expect(autoUpdateDue(stack())).toBe(false) // not asked for
+    expect(autoUpdateDue(stack({ autoUpdate: true, services: [service('db', { status: 'current', image: 'postgres:16', detail: '', installed: OLD, latest: OLD, checkedAt: 1 })] }))).toBe(false)
+    // A check that failed is not an update, and neither is one hidden because the stack is stopped.
+    expect(autoUpdateDue(stack({ autoUpdate: true, services: [service('db', { status: 'failed', image: 'postgres:16', detail: 'no', installed: OLD, latest: null, checkedAt: 1 })] }))).toBe(false)
+    expect(autoUpdateDue(stack({ autoUpdate: true, services: [service('db', { status: 'hidden', image: 'postgres:16', detail: '', installed: OLD, latest: NEW, checkedAt: 1 })] }))).toBe(false)
   })
+  it('leaves a stack alone that is stopped, because updating would start it, and one that is being updated', () => {
+    expect(autoUpdateDue(stack({ autoUpdate: true, status: 'stopped', running: 0 }))).toBe(false)
+    expect(autoUpdateDue(stack({ autoUpdate: true, updating: true }))).toBe(false)
+  })
+})
+
+describe('messages for Home Assistant', () => {
   const o = { node: 'nas', install: false, version: '0.1.7', publicUrl: 'https://dockgui.example.com' }
   const json = (m: Map<string, string>, topic: string) => JSON.parse(m.get(topic)!)
   const old = OLD.slice(7, 19)

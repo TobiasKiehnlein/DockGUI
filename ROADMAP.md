@@ -36,6 +36,7 @@ The design behind this list is in [docs/design.md](docs/design.md).
 - [x] Badges with a pull-and-redeploy button
 - [x] MQTT with Home Assistant auto-discovery: one device per stack, with one `update` entity for the whole stack
 - [x] Optional "Install" from Home Assistant, off by default
+- [x] Auto-update per stack: a check that finds a newer image is followed by an update
 
 ## Milestone 4: Images, volumes and networks
 

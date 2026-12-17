@@ -86,6 +86,8 @@ export const appRouter = t.router({
     create: onHost.input(s.createInput).mutation(({ ctx, input }) => ctx.engine.create(input.name, input.mode)),
     /** Choose compose or swarm for a stack that is down, or confirm a guessed mode. Swarm managers only. */
     setMode: onHost.input(s.modeInput).mutation(({ ctx, input }) => ctx.engine.setMode(input.stack, input.mode, ctx.user.name)),
+    /** Have every update check followed by an update of this stack, or stop that. */
+    setAutoUpdate: onHost.input(s.autoUpdateInput).mutation(({ ctx, input }) => ctx.engine.setAutoUpdate(input.stack, input.enabled)),
     scale: onHost.input(s.scaleInput).mutation(({ ctx, input }) => ctx.engine.scale(input.stack, input.service, input.replicas, ctx.user.name)),
     save: onHost.input(s.saveInput).mutation(({ ctx, input }) => ctx.engine.save(input.stack, input, ctx.user.name)),
     /** Save, validate, and deploy if valid. The deploy itself is followed in the activity stream. */
@@ -119,7 +121,7 @@ export const appRouter = t.router({
   }),
 
   updates: t.router({
-    /** Ask the registries now. Returns at once; the result arrives with the stack list. */
+    /** Ask the registries now, and update the stacks set to update themselves. Returns at once; the result arrives with the stack list. */
     check: onHost.mutation(({ ctx }) => void ctx.engine.checkUpdates().catch(() => {})),
   }),
 

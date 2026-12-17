@@ -210,6 +210,33 @@ describe('update checks against a registry', () => {
     expect(await statuses()).toEqual({ app: 'current', built: 'skipped', ghost: 'current', pinned: 'skipped', quiet: 'skipped' })
   }, 120_000)
 
+  it('set to update itself: the next check that finds a newer image installs it', async () => {
+    const marker = () => fs.readFile(path.join(stacksDir, name, '.dockgui.yaml'), 'utf8').catch(() => '')
+    const latest = await push(APP, 20)
+    const before = lastId()
+    await engine.setAutoUpdate(name, true)
+    expect((await stack())!.autoUpdate).toBe(true)
+    expect(await marker()).toContain('auto_update: true')
+    expect(engine.activity.list().filter((c) => c.id > before)).toEqual([]) // switching it on runs nothing
+    try {
+      await engine.checkUpdates()
+      expect(await finished('compose pull', before)).toMatchObject({ exitCode: 0, user: 'auto-update' })
+      expect((await finished('compose up', before)).exitCode).toBe(0)
+      await waitFor(async () => (await updateOf('app'))?.status === 'current')
+      expect(await updateOf('app')).toMatchObject({ installed: latest, latest })
+      await waitFor(async () => (await stack())?.updating === false)
+      // Nothing newer: the next check touches nothing.
+      const settled = lastId()
+      await engine.checkUpdates()
+      expect(engine.activity.list().filter((c) => c.id > settled)).toEqual([])
+    } finally {
+      // Also when this test fails: the tests after it count on updates waiting to be asked for.
+      await engine.setAutoUpdate(name, false)
+    }
+    expect((await stack())!.autoUpdate).toBe(false)
+    expect(await marker()).not.toContain('auto_update')
+  }, 180_000)
+
   it('reports a tag it cannot look up as failed, never as an update, and still checks the rest', async () => {
     const res = await fetch(`http://${REGISTRY}/v2/${name}/ghost/manifests/${await registryDigest(GHOST)}`, { method: 'DELETE' })
     expect(res.status).toBe(202)
