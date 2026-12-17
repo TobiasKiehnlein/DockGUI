@@ -9,7 +9,7 @@ import { appRouter, type App } from './api.ts'
 import { cookie, createAdmin, createLimiter, createSigner, loadSecret, readCookie, SESSION_TTL } from './auth.ts'
 import type { Config } from './config.ts'
 import type { Engine } from './engine/index.ts'
-import { createOidc, OidcDenied } from './oidc.ts'
+import { createOidc, OidcDenied, type Oidc } from './oidc.ts'
 import { hostId, type User } from './schema.ts'
 
 const WEB = path.resolve(import.meta.dirname, '../../web/dist')
@@ -26,16 +26,20 @@ const MIME: Record<string, string> = {
 const SESSION = 'dockgui_session'
 const OIDC = 'dockgui_oidc'
 
-export async function createApp(config: Config, engine: Engine): Promise<http.Server> {
+/** `reload` is called after the settings file was written here, so the change does not wait for the file watch. */
+export async function createApp(config: Config, engine: Engine, hooks: { reload?: () => Promise<void> } = {}): Promise<http.Server & { configure(next: Config): void }> {
   const signer = createSigner(await loadSecret(config.dataDir))
-  const oidc = config.oidc ? createOidc(config.oidc) : null
-  const secure = config.publicUrl?.startsWith('https://') ?? false
-  const app: App = {
-    config,
-    hosts: { local: engine },
-    admin: createAdmin({ envHash: config.adminPasswordHash, dataDir: config.dataDir }),
-    limiter: createLimiter(),
+  let oidc: Oidc | null = null
+  let secure = false
+  const app: App = { config, hosts: { local: engine }, admin: createAdmin({ hash: null, dataDir: config.dataDir }), limiter: createLimiter(), reload: hooks.reload }
+  /** Take new settings while running. Sessions stay: they hang on the secret in the data folder, not on a setting. */
+  function configure(next: Config) {
+    config = app.config = next
+    oidc = next.oidc ? createOidc(next.oidc) : null
+    secure = next.publicUrl?.startsWith('https://') ?? false
+    app.admin = createAdmin({ hash: next.adminPasswordHash, dataDir: next.dataDir })
   }
+  configure(config)
 
   const sessionCookie = (user: User) => cookie(SESSION, signer.sign('session', user, SESSION_TTL), SESSION_TTL, secure)
   const sessionOf = (req: http.IncomingMessage) => signer.verify<User>('session', readCookie(req.headers.cookie, SESSION))
@@ -63,10 +67,11 @@ export async function createApp(config: Config, engine: Engine): Promise<http.Se
     redirect(res, `/login?error=${encodeURIComponent(message)}`, [cookie(OIDC, '', 0, secure)])
 
   async function oidcRoute(pathname: string, req: http.IncomingMessage, res: http.ServerResponse) {
-    if (!oidc) return loginError(res, 'Single sign-on is not configured.')
+    const provider = oidc // the settings may change while this request waits for the provider
+    if (!provider) return loginError(res, 'Single sign-on is not configured.')
     if (pathname === '/auth/oidc/login') {
       try {
-        const { url, ...remember } = await oidc.start()
+        const { url, ...remember } = await provider.start()
         return redirect(res, url, [cookie(OIDC, signer.sign('oidc', remember, 600), 600, secure)])
       } catch (e) {
         console.error('OIDC discovery failed:', e)
@@ -77,7 +82,7 @@ export async function createApp(config: Config, engine: Engine): Promise<http.Se
     if (!remembered) return loginError(res, 'That sign-in took too long or was started in another browser. Try again.')
     try {
       // The provider redirected to the public URL, so the code must be redeemed for that exact address.
-      const name = await oidc.finish(new URL(req.url!, config.publicUrl!), remembered)
+      const name = await provider.finish(new URL(req.url!, config.publicUrl!), remembered)
       return redirect(res, '/', [sessionCookie({ name, via: 'oidc' }), cookie(OIDC, '', 0, secure)])
     } catch (e) {
       if (!(e instanceof OidcDenied)) console.error('OIDC sign-in failed:', e)
@@ -155,5 +160,5 @@ export async function createApp(config: Config, engine: Engine): Promise<http.Se
   }
 
   server.on('close', () => sockets.close())
-  return server
+  return Object.assign(server, { configure })
 }

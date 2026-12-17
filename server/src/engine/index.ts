@@ -72,7 +72,8 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
   let nodeId = ''
   let problem: string | null = null
   // Update checks: what Docker knows the images in use by, and what the registries said about their tags.
-  const everyHours = opts.updateCheckHours ?? 0
+  let everyHours = opts.updateCheckHours ?? 0
+  let hideStopped = !!opts.hideStoppedUpdates
   const images = new Map<string, LocalImage | null>()
   const updating = new Set<string>()
   let tracked: NonNullable<UpdateInputs['tracked']> = new Map()
@@ -116,7 +117,7 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
         }
       }
       const seen: typeof tracked = new Map()
-      const stacks = buildStacks(await files.scan(stacksDir, cache), containers, self, swarm, { images, remotes, updating, tracked: seen, hideStopped: opts.hideStoppedUpdates })
+      const stacks = buildStacks(await files.scan(stacksDir, cache), containers, self, swarm, { images, remotes, updating, tracked: seen, hideStopped })
       tracked = seen
       const fresh: Snapshot = { manager: !!swarm, problem, updates: { checking: !!checking, checkedAt, everyHours }, stacks }
       const json = JSON.stringify(fresh)
@@ -443,7 +444,19 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
     nextCheck = setTimeout(() => void checkUpdates().catch(() => {}).finally(() => scheduleCheck(everyHours * 3_600_000)), inMs)
     nextCheck.unref()
   }
-  scheduleCheck(Math.max(Math.min(30_000, everyHours * 1_800_000), (checkedAt ?? 0) + everyHours * 3_600_000 - Date.now()))
+  const firstCheck = () => scheduleCheck(Math.max(Math.min(30_000, everyHours * 1_800_000), (checkedAt ?? 0) + everyHours * 3_600_000 - Date.now()))
+  firstCheck()
+
+  /** Take new settings while running: how often to check, and whether stopped stacks keep quiet about updates. */
+  async function configure(next: { updateCheckHours: number; hideStoppedUpdates: boolean }): Promise<void> {
+    hideStopped = next.hideStoppedUpdates
+    if (next.updateCheckHours !== everyHours) {
+      everyHours = next.updateCheckHours
+      clearTimeout(nextCheck)
+      firstCheck()
+    }
+    await refresh(false)
+  }
 
   // ---- logs ----
 
@@ -570,6 +583,7 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
       return () => void emitter.off('stacks', listener)
     },
     checkUpdates,
+    configure,
     watch,
     files: async (name: string) => (await findManaged(name), files.read(stacksDir, name)),
     create,

@@ -20,10 +20,10 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return timingSafeEqual(await derive(password, Buffer.from(salt, 'base64url'), expected.length), expected)
 }
 
-/** The one local account. An env hash wins; otherwise the first login sets the password. */
-export function createAdmin(opts: { envHash: string | null; dataDir: string }) {
+/** The one local account. A hash in the settings wins; otherwise the first login sets the password. */
+export function createAdmin(opts: { hash: string | null; dataDir: string }) {
   const file = path.join(opts.dataDir, 'admin-password-hash')
-  const stored = async () => opts.envHash ?? ((await fs.readFile(file, 'utf8').catch(() => '')).trim() || null)
+  const stored = async () => opts.hash ?? ((await fs.readFile(file, 'utf8').catch(() => '')).trim() || null)
   return {
     needsSetup: async () => !(await stored()),
     async login(password: string): Promise<boolean> {

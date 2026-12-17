@@ -18,7 +18,7 @@ It keeps Dockge's layout and its files-on-disk model, and fixes what Dockge lack
 1. **Files on disk are the only source of truth.** A stack is a folder with a compose file and an optional `.env`. There is no database of stacks. Edits made outside the UI (an editor, git) are picked up.
 2. **Tool off, nothing lost.** DockGUI only runs commands a person could type, with no hidden preprocessing of compose files. Shutting it down leaves every stack manageable with the plain `docker` CLI.
 3. **Show the work.** Every state-changing action is a `docker` CLI command, and every such command is visible in the UI.
-4. **Configured like everything else.** All settings are environment variables in DockGUI's own compose file, or lines in one YAML file in its data folder. There is no settings screen.
+4. **Configured like everything else.** All settings are lines in one YAML file in DockGUI's data folder. The settings page edits that file and keeps nothing of its own, so an edit on disk and one on the page are the same thing.
 
 ## Architecture
 
@@ -236,9 +236,9 @@ These commands belong to no stack. They run one at a time for the host, in a que
 
 ## Configuration
 
-Every setting is an env var with the prefix `DOCKGUI_`; exact names are fixed in the code. The settings are:
+Every setting is a line in `dockgui.yml` in the data folder; exact names are fixed in the code. The settings are:
 
-- stacks folder and data folder
+- stacks folder
 - port (default 5080)
 - public URL (needed for OIDC redirects)
 - OIDC issuer, client ID, client secret, required group, group claim name
@@ -248,13 +248,15 @@ Every setting is an env var with the prefix `DOCKGUI_`; exact names are fixed in
 - whether a stopped stack shows its updates (default: it does)
 - MQTT broker address, user name and password, and whether Home Assistant may install updates
 
-Every setting but the data folder can also be set in `dockgui.yml` in the data folder, under the variable's name in lower case and without the prefix (`oidc_group`). The file is read once, at start.
+The environment says two things only: where the data folder is (`DOCKGUI_DATA_DIR`), because the file is found through it, and which build this is (`DOCKGUI_VERSION`, written by the image build). Settings were environment variables once. One that is still set stops DockGUI at start, with the variable and the line it becomes in the message: ignoring a password hash or "hide the local login" without a word would open the door.
 
-- A value in the file wins over the variable. A value of `null` is ignored, so a file that names every setting and sets none changes nothing; `dockgui.yml` in the repository is that file.
-- An empty value (`""`) means "not set", as an empty variable does, and so switches off what the variable sets.
+- A value of `null`, an empty one, or a missing line means the default. A file that names every setting and sets none changes nothing; `dockgui.yml` in the repository is that file.
 - A value is taken as the text that was written, not as the number YAML reads into it: a password `0123` stays `0123`.
 - A name the file does not know, a list or a map as a value, and broken YAML each stop DockGUI at start, with the file and the name in the message.
-- The data folder cannot be set in the file, because the file is found through it.
+- The data folder cannot be set in the file.
+- DockGUI follows the file while it runs. It looks at it every two seconds (polling, like the stack folders, because change events do not arrive on network and VM mounts) and goes on with what it says: sign-in, the update interval, MQTT. The stacks folder and the port are fixed at start. A file it cannot use changes nothing; the settings in use stay, and the settings page shows the reason.
+- The settings page (`settings.get`, `settings.save`) reads and writes this file and nothing else. Saving changes only the values in the text, so comments and layout stay; the result is checked with the rules of the start, and nothing is written if DockGUI could not run with it. The file is replaced in one step. After writing, the server reads the file again at once and does not wait for the next look.
+- Secrets (client secret, MQTT password, admin password hash) are never sent to the browser, only whether they are set. The page takes the admin password as a password; the server stores its hash.
 - At start, DockGUI writes that empty file into the data folder if none is there, so there is one to edit. It never changes a file that is there. If it cannot write the file, it says so and starts anyway.
 
 The data folder holds only what must survive restarts: the admin hash if set at first login, the session secret, and the update-check cache. The settings file is the one thing in it that a person writes.
@@ -269,7 +271,7 @@ The UI is English only.
 - A badge appears on the stack and the service; its button pulls and redeploys.
 - DockGUI installs an update by itself only for a stack that asks for it: `auto_update: true` in its `.dockgui.yaml`, set with the Auto-update switch next to the stack's Update button, or from Home Assistant. Every check, scheduled or "check now", then queues the Update action for such a stack if it runs and a service has a newer image. A stopped stack is left alone, because updating would start it. The activity list names `auto-update` as who ran the commands.
 - Not built: giving up. An update that leaves the newer image waiting (the pull fails) is tried again at every check.
-- A stopped stack shows its updates like any other, unless that is switched off (`DOCKGUI_UPDATE_HIDE_STOPPED`). Then its services with a newer image have the state `hidden` in place of `available`: no badge on the stack or the service, and the stack reads "Stopped". Its tags are still asked about, so the update shows the moment the stack runs. Only a Compose stack can be stopped; one that runs in part shows its updates.
+- A stopped stack shows its updates like any other, unless that is switched off (`update_hide_stopped`). Then its services with a newer image have the state `hidden` in place of `available`: no badge on the stack or the service, and the stack reads "Stopped". Its tags are still asked about, so the update shows the moment the stack runs. Only a Compose stack can be stopped; one that runs in part shows its updates.
 - The state is set where the stack list is built, so every reader of the list agrees: the pages and Home Assistant.
 - Not built: a wait before hiding. A stack that is stopped for a moment only (a restart, a reboot of the host) hides its update and shows it again, which Home Assistant takes for a new update.
 

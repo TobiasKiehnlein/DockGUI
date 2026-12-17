@@ -279,6 +279,14 @@
   .switch[aria-checked='true'] i::after {
     transform: translateX(12px);
   }
+  /* the same switch on its own, with its label elsewhere */
+  .switch.bare {
+    padding: 4px;
+    border: 0;
+    border-radius: 99px;
+    background: none;
+    box-shadow: none;
+  }
   .btn.primary {
     background: var(--blue);
     border-color: transparent;
@@ -857,6 +865,67 @@
   }
   .textbox::placeholder {
     color: var(--faint);
+  }
+
+  /* ---------- settings (not in the mockup: its cards and fields, reused) ---------- */
+  .settings {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 8px;
+  }
+  .settings .pane-head {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  /* name and what it does on the left, its value on the right */
+  .setting {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: center;
+    gap: 6px 24px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--line);
+  }
+  .setting[data-changed] {
+    box-shadow: inset 3px 0 var(--blue);
+  }
+  .setting label {
+    font-weight: 500;
+  }
+  .setting code {
+    margin-left: 6px;
+    font: 12px var(--mono);
+    font-weight: 400;
+    color: var(--faint);
+  }
+  .setting small {
+    display: block;
+    margin-top: 2px;
+    font-size: 12.5px;
+    font-weight: 400;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .setting .control {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .setting .textbox {
+    font: 13px var(--mono);
+  }
+  .setting .textbox.short {
+    width: 7.5rem;
+  }
+  .setting .switch {
+    justify-self: start;
+  }
+  @media (max-width: 760px) {
+    .setting {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   /* ---------- images, volumes, networks (not in the mockup: its cards, rows and pills, reused) ---------- */

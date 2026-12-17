@@ -15,8 +15,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { parseEnv, promisify } from 'node:util'
-import { loadConfig } from '../../src/config.ts'
+import { promisify } from 'node:util'
+import { editSettings, loadConfig, parseSettings, writeSettingsText } from '../../src/config.ts'
 import { createEngine, EngineError, type Engine } from '../../src/engine/index.ts'
 import { createApp } from '../../src/http.ts'
 import type { PruneKind } from '../../src/schema.ts'
@@ -166,11 +166,12 @@ async function against(tag: string) {
   await onlyThrowaway()
 
   if (serve) {
-    const dev = parseEnv(fs.readFileSync(path.join(REPO, 'dev/dev.env'), 'utf8'))
-    const config = loadConfig({ DOCKGUI_STACKS_DIR: path.join(dir, 'stacks'), DOCKGUI_DATA_DIR: path.join(dir, 'data'), DOCKGUI_PORT: '5082', DOCKGUI_UPDATE_CHECK_HOURS: '0', DOCKGUI_ADMIN_PASSWORD_HASH: dev.DOCKGUI_ADMIN_PASSWORD_HASH })
+    const dev = parseSettings(fs.readFileSync(path.join(REPO, 'dev/dockgui.yml'), 'utf8'))
+    writeSettingsText(path.join(dir, 'data'), editSettings('', { stacks_dir: path.join(dir, 'stacks'), port: '5082', update_check_hours: '0', admin_password_hash: dev.admin_password_hash! }))
+    const config = loadConfig({ DOCKGUI_DATA_DIR: path.join(dir, 'data') })
     const server = await createApp(config, engine)
     await new Promise<void>((resolve) => server.listen(config.port, resolve))
-    console.log(`\nDockGUI on the throwaway daemon (${label}): http://localhost:${config.port}\nSign in as the local admin from dev/dev.env. Ctrl-C stops it and removes the daemon.`)
+    console.log(`\nDockGUI on the throwaway daemon (${label}): http://localhost:${config.port}\nSign in as the local admin from dev/dockgui.yml. Ctrl-C stops it and removes the daemon.`)
     await new Promise((resolve) => (['SIGINT', 'SIGTERM'] as const).forEach((s) => process.once(s, resolve)))
     server.close()
     server.closeAllConnections()

@@ -1,6 +1,7 @@
 // The single definition of every input and event. Types are inferred from these schemas;
 // nothing here knows about HTTP.
 import { z } from 'zod'
+import { SETTING_NAMES } from './config.ts'
 
 /** Only `local` exists today. Every route carries it so an agent can be added later. */
 export const hostId = z.literal('local')
@@ -213,4 +214,9 @@ export const removeObjectInput = hostInput.extend({
   confirm: z.string().optional(), // the volume's name, typed
 })
 export const cleanUpInput = hostInput.extend({ kind: pruneKind })
+// A setting as it is written in dockgui.yml, on one line. null takes it back to its default.
+export const settingsInput = z.object({
+  changes: z.partialRecord(z.enum(SETTING_NAMES), z.string().max(2000).regex(/^[^\r\n]*$/, 'A setting is a single line').nullable()),
+  adminPassword: z.string().min(8, 'Choose a password of at least 8 characters').max(1024).optional(), // stored as its hash
+})
 export const loginInput = z.object({ password: z.string().min(1).max(1024) })

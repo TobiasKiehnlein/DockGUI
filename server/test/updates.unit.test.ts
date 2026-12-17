@@ -7,7 +7,7 @@ import type net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { loadConfig } from '../src/config.ts'
+import { buildConfig } from '../src/config.ts'
 import { autoUpdateDue, buildStacks, type Container, type LocalImage, type StackDir, type Swarm, type SwarmService, type UpdateInputs } from '../src/engine/model.ts'
 import { createRegistry, loadCredentials, parseImage, RegistryError } from '../src/engine/registry.ts'
 import { evaluate, trackingKey, versionText, type Candidate, type Remotes } from '../src/engine/updates.ts'
@@ -364,23 +364,23 @@ describe('registry logins from Docker’s config', () => {
 
 describe('settings for updates and MQTT', () => {
   it('checks every six hours and leaves MQTT off by default', () => {
-    expect(loadConfig({})).toMatchObject({ updateCheckHours: 6, mqtt: null })
-    expect(loadConfig({ DOCKGUI_UPDATE_CHECK_HOURS: '0' }).updateCheckHours).toBe(0)
-    expect(() => loadConfig({ DOCKGUI_UPDATE_CHECK_HOURS: '-1' })).toThrow()
+    expect(buildConfig({})).toMatchObject({ updateCheckHours: 6, mqtt: null })
+    expect(buildConfig({ update_check_hours: '0' }).updateCheckHours).toBe(0)
+    expect(() => buildConfig({ update_check_hours: '-1' })).toThrow()
     // Node cannot wait longer than about 24.8 days on one timer: it fires at once instead, and
     // the check would then run without a pause.
-    expect(loadConfig({ DOCKGUI_UPDATE_CHECK_HOURS: '596' }).updateCheckHours).toBe(596)
-    expect(() => loadConfig({ DOCKGUI_UPDATE_CHECK_HOURS: '720' })).toThrow()
+    expect(buildConfig({ update_check_hours: '596' }).updateCheckHours).toBe(596)
+    expect(() => buildConfig({ update_check_hours: '720' })).toThrow()
   })
   it('shows the updates of stopped stacks unless told to hide them', () => {
-    expect(loadConfig({}).hideStoppedUpdates).toBe(false)
-    expect(loadConfig({ DOCKGUI_UPDATE_HIDE_STOPPED: 'true' }).hideStoppedUpdates).toBe(true) // without MQTT too: it is about DockGUI's own pages as well
+    expect(buildConfig({}).hideStoppedUpdates).toBe(false)
+    expect(buildConfig({ update_hide_stopped: 'true' }).hideStoppedUpdates).toBe(true) // without MQTT too: it is about DockGUI's own pages as well
   })
   it('turns MQTT on with the broker address, and installs only when asked', () => {
-    expect(loadConfig({ DOCKGUI_MQTT_URL: 'mqtt://broker:1883' }).mqtt).toEqual({ url: 'mqtt://broker:1883', username: undefined, password: undefined, install: false })
-    expect(loadConfig({ DOCKGUI_MQTT_URL: 'mqtts://broker:8883', DOCKGUI_MQTT_USERNAME: 'u', DOCKGUI_MQTT_PASSWORD: 'p', DOCKGUI_MQTT_INSTALL: 'true' }).mqtt).toMatchObject({ username: 'u', password: 'p', install: true })
-    expect(() => loadConfig({ DOCKGUI_MQTT_URL: 'http://broker' })).toThrow()
-    expect(() => loadConfig({ DOCKGUI_MQTT_INSTALL: 'true' })).toThrow(/DOCKGUI_MQTT_URL/)
+    expect(buildConfig({ mqtt_url: 'mqtt://broker:1883' }).mqtt).toEqual({ url: 'mqtt://broker:1883', username: undefined, password: undefined, install: false })
+    expect(buildConfig({ mqtt_url: 'mqtts://broker:8883', mqtt_username: 'u', mqtt_password: 'p', mqtt_install: 'true' }).mqtt).toMatchObject({ username: 'u', password: 'p', install: true })
+    expect(() => buildConfig({ mqtt_url: 'http://broker' })).toThrow()
+    expect(() => buildConfig({ mqtt_install: 'true' })).toThrow(/need mqtt_url/)
   })
 })
 

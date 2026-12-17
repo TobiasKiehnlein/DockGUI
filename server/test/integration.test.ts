@@ -11,9 +11,10 @@ import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import type { AppRouter } from '../src/api.ts'
-import { loadConfig } from '../src/config.ts'
+import { editSettings, loadConfig, parseSettings, settingsPath, writeSettingsText } from '../src/config.ts'
 import { createEngine, EngineError, type Engine } from '../src/engine/index.ts'
 import { createApp } from '../src/http.ts'
+import { followSettings } from '../src/settings.ts'
 import type { Command, LogLine } from '../src/schema.ts'
 
 const run = promisify(execFile)
@@ -277,8 +278,10 @@ describe('engine on Docker Desktop', () => {
 })
 
 describe('over HTTP', () => {
-  let server: http.Server
+  let server: Awaited<ReturnType<typeof createApp>>
+  let live: ReturnType<typeof followSettings>
   let base: string
+  let port: number
   let cookie = ''
   const dataDir = path.join(root, 'data')
   const PASSWORD = 'integration-test-password'
@@ -289,28 +292,24 @@ describe('over HTTP', () => {
   const code = (e: unknown) => (e instanceof TRPCClientError ? e.data?.code : e)
 
   beforeAll(async () => {
-    const port = await new Promise<number>((resolve) => {
+    port = await new Promise<number>((resolve) => {
       const probe = net.createServer().listen(0, () => {
         const { port } = probe.address() as net.AddressInfo
         probe.close(() => resolve(port))
       })
     })
     base = `http://localhost:${port}`
-    const config = loadConfig({
-      DOCKGUI_STACKS_DIR: stacksDir,
-      DOCKGUI_DATA_DIR: dataDir,
-      DOCKGUI_PORT: String(port),
-      DOCKGUI_PUBLIC_URL: base,
-      DOCKGUI_OIDC_ISSUER: 'http://localhost:9980/default',
-      DOCKGUI_OIDC_CLIENT_ID: 'dockgui',
-      DOCKGUI_OIDC_CLIENT_SECRET: 'test-secret',
-      DOCKGUI_OIDC_GROUP: 'admins',
-      DOCKGUI_VERSION: '1.2.3',
-    })
-    server = await createApp(config, engine)
+    const TEMPLATE = await fs.readFile(path.resolve(import.meta.dirname, '../../dockgui.yml'), 'utf8')
+    const settings = { stacks_dir: stacksDir, port: String(port), public_url: base, oidc_issuer: 'http://localhost:9980/default', oidc_client_id: 'dockgui', oidc_client_secret: 'test-secret', oidc_group: 'admins', update_check_hours: '0' }
+    writeSettingsText(dataDir, editSettings(TEMPLATE, settings))
+    const source = { DOCKGUI_DATA_DIR: dataDir, DOCKGUI_VERSION: '1.2.3' }
+    const config = loadConfig(source)
+    server = await createApp(config, engine, { reload: () => live.reload() })
+    live = followSettings({ config, engine, server, source, intervalMs: 200 })
     await new Promise<void>((resolve) => server.listen(port, resolve))
   })
-  afterAll(() => {
+  afterAll(async () => {
+    await live?.close()
     server?.closeAllConnections()
     server?.close()
   })
@@ -482,6 +481,81 @@ describe('over HTTP', () => {
 
     const noCookie = await fetch(`${base}/auth/oidc/callback?code=x&state=y`, { redirect: 'manual' })
     expect(noCookie.headers.get('location')).toMatch(/^\/login\?error=/)
+  })
+
+  describe('settings', () => {
+    // The page edits dockgui.yml in the data folder and nothing else; DOCKGUI follows the file.
+    const text = () => fs.readFile(settingsPath(dataDir), 'utf8')
+    const save = (changes: Record<string, string | null>, adminPassword?: string) => client().settings.save.mutate({ changes, adminPassword })
+    const everyHours = () => engine.snapshot().updates.everyHours
+
+    it('shows the file as it is written, but none of its secrets', async () => {
+      await expect(client('').settings.get.query()).rejects.toSatisfy((e) => code(e) === 'UNAUTHORIZED')
+      await expect(client('').settings.save.mutate({ changes: { oidc_group: null } })).rejects.toSatisfy((e) => code(e) === 'UNAUTHORIZED')
+      const shown = await client().settings.get.query()
+      expect(shown).toMatchObject({ file: settingsPath(dataDir), problem: null, restartNeeded: [], secretsSet: ['oidc_client_secret'] })
+      expect(shown.values).toMatchObject({ oidc_group: 'admins', oidc_client_id: 'dockgui', oidc_client_secret: null, mqtt_url: null, hide_local_login: null })
+      expect(JSON.stringify(shown)).not.toContain('test-secret')
+    })
+
+    it('saves into the file, leaves the rest of it alone, and goes on with the change at once', async () => {
+      const before = await text()
+      const shown = await save({ update_check_hours: '12', update_hide_stopped: 'true' })
+      expect(shown.values).toMatchObject({ update_check_hours: '12', update_hide_stopped: 'true' })
+      expect(everyHours()).toBe(12) // no restart, and no wait for the file watch
+      const after = await text()
+      expect(after).toContain('update_check_hours: 12')
+      expect(after.split('\n').filter((line) => line.startsWith('#'))).toEqual(before.split('\n').filter((line) => line.startsWith('#')))
+      expect((await fs.stat(settingsPath(dataDir))).mode & 0o777).toBe(0o600)
+      await save({ update_check_hours: '0', update_hide_stopped: null })
+      expect(everyHours()).toBe(0)
+      expect(await text()).toBe(before)
+    })
+
+    it('writes nothing when DockGUI could not run with the result', async () => {
+      const before = await text()
+      await expect(save({ hide_local_login: 'true', oidc_issuer: null })).rejects.toThrow(/nobody could sign in/)
+      await expect(save({ oidc_client_id: null })).rejects.toThrow(/oidc_client_id is required/)
+      await expect(save({ port: 'eighty' })).rejects.toThrow(/port/)
+      await expect(save({ mqtt_install: 'true' })).rejects.toThrow(/need mqtt_url/)
+      await expect(save({ prot: '1' })).rejects.toSatisfy((e) => code(e) === 'BAD_REQUEST') // no such setting
+      await expect(save({ oidc_group: 'a\nport: 1' })).rejects.toSatisfy((e) => code(e) === 'BAD_REQUEST') // a setting is one line
+      expect(await text()).toBe(before)
+    })
+
+    it('takes a new admin password and keeps only its hash', async () => {
+      await expect(save({}, 'short')).rejects.toSatisfy((e) => code(e) === 'BAD_REQUEST')
+      const shown = await save({}, 'a-password-from-the-settings-page')
+      expect(shown.secretsSet).toContain('admin_password_hash')
+      expect(shown.values.admin_password_hash).toBeNull()
+      expect(parseSettings(await text()).admin_password_hash).toMatch(/^scrypt\./)
+      expect(await text()).not.toContain('a-password-from-the-settings-page')
+      expect(await client('').auth.login.mutate({ password: 'a-password-from-the-settings-page' })).toMatchObject({ name: 'admin' }) // applies without a restart
+      await save({ admin_password_hash: null }) // back to the one set at the first login
+      expect(await client('').auth.login.mutate({ password: PASSWORD })).toMatchObject({ name: 'admin' })
+    })
+
+    it('keeps the port and the stacks folder until the next start, and says so', async () => {
+      expect((await save({ port: '6001', stacks_dir: '/srv/elsewhere' })).restartNeeded).toEqual(['stacks_dir', 'port'])
+      expect(engine.stacksDir).toBe(stacksDir)
+      expect((await client().settings.get.query()).restartNeeded).toEqual(['stacks_dir', 'port']) // still answering on the old port
+      expect((await save({ port: String(port), stacks_dir: stacksDir })).restartNeeded).toEqual([])
+    })
+
+    it('follows the file when it is edited on disk, and keeps its settings while the file is broken', async () => {
+      const before = await text()
+      await fs.writeFile(settingsPath(dataDir), editSettings(before, { update_check_hours: '3' }))
+      await waitFor(() => everyHours() === 3, 10_000)
+      await fs.writeFile(settingsPath(dataDir), 'update_check_hours: [\n')
+      await waitFor(async () => (await client().settings.get.query()).problem, 10_000)
+      expect((await client().settings.get.query()).problem).toMatch(/dockgui\.yml/)
+      await new Promise((resolve) => setTimeout(resolve, 600)) // three looks at the file
+      expect(everyHours()).toBe(3)
+      await expect(save({ update_check_hours: '5' })).rejects.toSatisfy((e) => code(e) === 'BAD_REQUEST') // not on top of a file that cannot be read
+      await fs.writeFile(settingsPath(dataDir), before)
+      await waitFor(() => everyHours() === 0, 10_000)
+      expect((await client().settings.get.query()).problem).toBeNull()
+    })
   })
 
   it('ends the session on logout', async () => {

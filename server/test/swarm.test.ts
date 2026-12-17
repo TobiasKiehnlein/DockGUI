@@ -11,7 +11,7 @@ import { promisify } from 'node:util'
 import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppRouter } from '../src/api.ts'
-import { loadConfig } from '../src/config.ts'
+import { editSettings, loadConfig, writeSettingsText } from '../src/config.ts'
 import { createEngine, type Engine } from '../src/engine/index.ts'
 import { createApp } from '../src/http.ts'
 import type { Command } from '../src/schema.ts'
@@ -391,7 +391,8 @@ describe('swarm over HTTP', () => {
       })
     })
     base = `http://localhost:${port}`
-    server = await createApp(loadConfig({ DOCKGUI_STACKS_DIR: stacksDir, DOCKGUI_DATA_DIR: path.join(root, 'data'), DOCKGUI_PORT: String(port) }), engine)
+    writeSettingsText(path.join(root, 'data'), editSettings('', { stacks_dir: stacksDir, port: String(port) }))
+    server = await createApp(loadConfig({ DOCKGUI_DATA_DIR: path.join(root, 'data') }), engine)
     await new Promise<void>((resolve) => server.listen(port, resolve))
     const login = await fetch(`${base}/trpc/auth.login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'swarm-test-password' }) })
     cookie = login.headers.getSetCookie()[0]!.split(';')[0]!

@@ -1,8 +1,8 @@
 // The tRPC router. `web` imports only its type. Every stack route carries a host ID.
 import { on } from 'node:events'
 import { initTRPC, tracked, TRPCError } from '@trpc/server'
-import type { createAdmin, createLimiter } from './auth.ts'
-import type { Config } from './config.ts'
+import { hashPassword, type createAdmin, type createLimiter } from './auth.ts'
+import { buildConfig, editSettings, parseSettings, readSettingsText, SECRET_SETTINGS, SETTING_NAMES, settingsPath, STARTUP_SETTINGS, writeSettingsText, type Config, type SettingName } from './config.ts'
 import { EngineError, type Engine } from './engine/index.ts'
 import { CLEANUPS } from './engine/objects.ts'
 import * as s from './schema.ts'
@@ -15,6 +15,29 @@ export type App = {
   hosts: { local: Engine }
   admin: ReturnType<typeof createAdmin>
   limiter: ReturnType<typeof createLimiter>
+  reload?: () => Promise<void> // read the settings file again, now
+}
+
+/** What the settings page shows: the file as it is on disk, without its secrets, and how it differs from what runs. */
+function settingsView(app: App) {
+  const file = settingsPath(app.config.dataDir)
+  let onDisk: ReturnType<typeof parseSettings> = {}
+  let problem: string | null = null
+  try {
+    onDisk = parseSettings(readSettingsText(app.config.dataDir), file)
+    buildConfig(onDisk)
+  } catch (e) {
+    problem = (e as Error).message // edited by hand into something that cannot be used; DockGUI runs on with what it had
+  }
+  const running = app.config.settings
+  return {
+    file,
+    values: Object.fromEntries(SETTING_NAMES.map((name) => [name, SECRET_SETTINGS.includes(name) ? null : (onDisk[name] ?? null)])) as Record<SettingName, string | null>,
+    secretsSet: SECRET_SETTINGS.filter((name) => onDisk[name] !== undefined),
+    problem,
+    // Written, but not what runs: these are read only when DockGUI starts.
+    restartNeeded: problem ? [] : STARTUP_SETTINGS.filter((name) => onDisk[name] !== running[name]),
+  }
 }
 
 export type Context = {
@@ -118,6 +141,26 @@ export const appRouter = t.router({
     /** Both return at once; the command is followed in the activity stream. */
     remove: onHost.input(s.removeObjectInput).mutation(({ ctx, input }) => ctx.engine.objects.remove(input.kind, input.id, input.confirm ?? '', ctx.user.name)),
     cleanUp: onHost.input(s.cleanUpInput).mutation(({ ctx, input }) => ctx.engine.objects.cleanUp(input.kind, ctx.user.name)),
+  }),
+
+  /** DockGUI's own settings: the file dockgui.yml in the data folder, and nothing else. */
+  settings: t.router({
+    get: signedIn.query(({ ctx }) => settingsView(ctx.app)),
+
+    /** Change lines of the file. Nothing is written unless the whole file can be used afterwards. */
+    save: signedIn.input(s.settingsInput).mutation(async ({ ctx, input }) => {
+      const { dataDir } = ctx.app.config
+      const changes = { ...input.changes, ...(input.adminPassword ? { admin_password_hash: await hashPassword(input.adminPassword) } : {}) }
+      try {
+        const text = editSettings(readSettingsText(dataDir), changes)
+        buildConfig(parseSettings(text))
+        writeSettingsText(dataDir, text)
+      } catch (e) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: (e as Error).message })
+      }
+      await ctx.app.reload?.()
+      return settingsView(ctx.app)
+    }),
   }),
 
   updates: t.router({

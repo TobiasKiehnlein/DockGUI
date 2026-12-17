@@ -3,7 +3,7 @@ import { hashPassword } from './auth.ts'
 import { createSettingsFile, loadConfig } from './config.ts'
 import { createEngine } from './engine/index.ts'
 import { createApp } from './http.ts'
-import { startMqtt } from './mqtt.ts'
+import { followSettings } from './settings.ts'
 
 /** Read a line from the terminal without showing it, or all of stdin when piped. */
 async function readPassword(): Promise<string> {
@@ -48,15 +48,15 @@ if (command === 'hash-password') {
     console.warn(`Could not put an empty settings file into the data folder: ${(e as Error).message}`) // a convenience, so no reason not to start
   }
   const engine = await createEngine({ stacksDir: config.stacksDir, dataDir: config.dataDir, updateCheckHours: config.updateCheckHours, hideStoppedUpdates: config.hideStoppedUpdates })
-  const server = await createApp(config, engine)
-  const broker = config.mqtt ? startMqtt(config.mqtt, engine, { version: config.version, publicUrl: config.publicUrl }) : null
+  const server = await createApp(config, engine, { reload: () => live.reload() })
+  const live = followSettings({ config, engine, server }) // MQTT, and every later change to the settings file
   server.listen(config.port, () => console.log(`DockGUI is listening on port ${config.port}. Stacks: ${config.stacksDir}`))
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.on(signal, async () => {
       engine.close()
       server.close()
       server.closeAllConnections()
-      await broker?.close().catch(() => {}) // says "offline" to Home Assistant on the way out
+      await live.close()
       process.exit(0)
     })
 } else {

@@ -16,7 +16,7 @@ whenSignedOut(() => {
   if (auth.value?.user) void loadAuth()
 })
 
-// ---- route: "/", "/stack/<name>", or one of the pages about the host: "/images", "/volumes", "/networks" ----
+// ---- route: "/", "/stack/<name>", one of the pages about the host ("/images", "/volumes", "/networks"), or "/settings" ----
 
 export const path = ref(location.pathname)
 /** Return false to keep the user where they are (unsaved edits). */
@@ -42,6 +42,8 @@ export const stackPath = (name: string) => `/stack/${encodeURIComponent(name)}`
 export const PAGES = ['images', 'volumes', 'networks'] as const
 export type Page = (typeof PAGES)[number]
 export const page = computed(() => PAGES.find((p) => path.value === `/${p}`) ?? null)
+/** DockGUI's own settings have a page too. */
+export const SETTINGS = '/settings'
 
 // ---- live data ----
 

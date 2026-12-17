@@ -47,6 +47,12 @@ The design behind this list is in [docs/design.md](docs/design.md).
 - [x] A confirmation for every removal that shows the command and what it will take
 - [x] The cleanups proven against a throwaway Docker daemon (`pnpm prune-check`)
 
+## Milestone 5: Settings
+
+- [x] Every setting in `dockgui.yml` in the data folder; no setting is an environment variable any more
+- [x] DockGUI follows the file: a change applies without a restart, except the stacks folder and the port
+- [x] A settings page that edits the file, keeps its comments and never shows a secret
+
 ## Wanted later
 
 Not scheduled. Each is separable from the milestones above.

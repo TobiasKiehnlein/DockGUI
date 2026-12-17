@@ -6,7 +6,7 @@
     ".": "./src/api.ts"
   },
   "scripts": {
-    "dev": "DOCKER_CONTEXT=desktop-linux node --env-file=../dev/dev.env --watch src/main.ts",
+    "dev": "mkdir -p ../.dev/data && { [ -e ../.dev/data/dockgui.yml ] || cp ../dev/dockgui.yml ../.dev/data/dockgui.yml; } && DOCKER_CONTEXT=desktop-linux DOCKGUI_DATA_DIR=../.dev/data node --watch src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "ha-check": "node test/ha-check/check.ts",

@@ -1,11 +1,10 @@
-# Settings for DockGUI as a file: dockgui.yml in its data folder, next to session-secret.
+# The settings of DockGUI: dockgui.yml in its data folder, next to session-secret.
 # DockGUI puts this file there at its first start, with nothing set.
 #
-# A value here wins over the environment variable of the same name: oidc_group over DOCKGUI_OIDC_GROUP.
-# null, or a line left out: the variable applies, or else the default shown behind the line.
-# "": the setting is off, even if the variable sets it.
-# DockGUI reads this file when it starts, so restart it after a change.
-# The data folder itself (DOCKGUI_DATA_DIR) cannot be set here.
+# null, or a line left out: the default applies, which is shown behind the line.
+# The Settings page of DockGUI edits this file, and only its values: comments stay.
+# DockGUI follows the file, so a change applies without a restart. Only stacks_dir and port wait for the next start.
+# Where the data folder is cannot be set here: that is the environment variable DOCKGUI_DATA_DIR.
 
 stacks_dir: null            # /opt/stacks
 port: null                  # 5080

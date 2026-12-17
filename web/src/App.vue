@@ -3,9 +3,10 @@ import { computed, watch, watchEffect } from 'vue'
 import ActivityDrawer from './components/ActivityDrawer.vue'
 import Login from './components/Login.vue'
 import ObjectsPage from './components/ObjectsPage.vue'
+import SettingsPage from './components/SettingsPage.vue'
 import Sidebar from './components/Sidebar.vue'
 import StackDetail from './components/StackDetail.vue'
-import { auth, go, loadAuth, page, path, selectedName, stacks } from './state.ts'
+import { auth, go, loadAuth, page, path, selectedName, SETTINGS, stacks } from './state.ts'
 
 void loadAuth()
 
@@ -27,6 +28,7 @@ watchEffect(() => {
     <div v-else class="app">
       <Sidebar />
       <ObjectsPage v-if="page" :key="page" :kind="page" />
+      <SettingsPage v-else-if="path === SETTINGS" />
       <StackDetail v-else-if="stack" :key="stack.name" :stack="stack" />
       <main v-else class="detail place-content-center text-center">
         <template v-if="stacks">

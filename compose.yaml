@@ -1,5 +1,5 @@
-# Runs DockGUI itself. Every setting is an environment variable here; there is no settings screen.
-# The same settings can come from a file instead, which wins over the variables: see dockgui.yml.
+# Runs DockGUI itself. Its settings are not here: they are in dockgui.yml in the data folder,
+# edited on the Settings page of DockGUI or on disk.
 services:
   dockgui:
     # Built by GitHub Actions on every push to main. To run your own checkout instead, replace this line with `build: .`
@@ -13,41 +13,11 @@ services:
       # stack with a relative bind mount (./data:/data), because Docker resolves those on the host.
       - /opt/stacks:/opt/stacks
       # Also the place of the settings file, /data/dockgui.yml. DockGUI creates it at its first start, with nothing set.
+      # A stacks folder elsewhere than /opt/stacks is the setting stacks_dir in that file.
       - data:/data
       # For update checks on private images: the host's registry logins, read-only. Only plain
       # `auths` entries are used; logins kept in a credential store cannot be read from in here.
       # - /root/.docker/config.json:/root/.docker/config.json:ro
-    environment:
-      DOCKGUI_STACKS_DIR: /opt/stacks
-      DOCKGUI_DATA_DIR: /data
-      # DOCKGUI_PORT: "5080"
-
-      # Needed for OIDC: the address people type, without a trailing slash.
-      # DOCKGUI_PUBLIC_URL: https://dockgui.example.com
-      # DOCKGUI_OIDC_ISSUER: https://auth.example.com/application/o/dockgui/
-      # DOCKGUI_OIDC_CLIENT_ID: dockgui
-      # DOCKGUI_OIDC_CLIENT_SECRET: ""
-      # Only members of this group get in. The claim it is read from defaults to "groups".
-      # DOCKGUI_OIDC_GROUP: admins
-      # DOCKGUI_OIDC_GROUP_CLAIM: groups
-
-      # The local admin is the break-glass account. Without a hash, the first login sets the password.
-      # Create one with: docker compose run --rm dockgui hash-password
-      # DOCKGUI_ADMIN_PASSWORD_HASH: ""
-      # DOCKGUI_HIDE_LOCAL_LOGIN: "true"
-
-      # How often the registries are asked whether images have changed, in hours. 0: only on "Check now".
-      # DOCKGUI_UPDATE_CHECK_HOURS: "6"
-      # Shows no update for a stack that is stopped, neither in DockGUI nor in Home Assistant.
-      # DOCKGUI_UPDATE_HIDE_STOPPED: "true"
-
-      # Setting the broker's address tells Home Assistant about updates over MQTT (auto-discovery).
-      # DOCKGUI_MQTT_URL: mqtt://mosquitto:1883
-      # DOCKGUI_MQTT_USERNAME: ""
-      # DOCKGUI_MQTT_PASSWORD: ""
-      # Lets the Install button in Home Assistant pull and redeploy a stack. Off by default, because
-      # then anyone who can publish to the broker can do the same.
-      # DOCKGUI_MQTT_INSTALL: "true"
 
 volumes:
   data:

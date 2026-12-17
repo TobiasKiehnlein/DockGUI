@@ -1,0 +1,15 @@
+# Settings for `pnpm dev`: copied to .dev/data/dockgui.yml when there is none yet, and read from there.
+# Everything here is a test value for local development only.
+
+stacks_dir: ../.dev/stacks
+port: 5080
+public_url: http://localhost:5173
+
+# The mock provider from dev/compose.yaml. Sign in there as "alice" (in the admins group).
+oidc_issuer: http://localhost:9980/default
+oidc_client_id: dockgui
+oidc_client_secret: dev-secret
+oidc_group: admins
+
+# Local admin password for development: dockgui-dev-admin
+admin_password_hash: scrypt.fpiIN_Sgdgo1Z6bNWsz6Tw.A90gsH81XQPz3RG5blPv820tq9Ox043okUsn1IVEsKo
