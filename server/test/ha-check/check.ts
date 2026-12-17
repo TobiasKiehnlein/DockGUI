@@ -138,6 +138,9 @@ const updates = async (stack: string): Promise<State[]> =>
 const entity = async () => (await updates(name)).find((s) => s.attributes.friendly_name === name)
 const devices = async () => (await ws<Device[]>({ type: 'config/device_registry/list' })).filter((d) => JSON.stringify(d.identifiers).includes(`"${t.device(name)}"`))
 const install = (entity_id: string) => api('/api/services/update/install', { entity_id })
+/** The auto-update switch of the stack, which Home Assistant names after the device and the entity. */
+const autoSwitch = async (): Promise<State | undefined> => (await api('/api/states').then((r) => r.json())).find((s: State) => s.entity_id.startsWith('switch.') && s.attributes.friendly_name === `${name} Auto-update`)
+const autoUpdate = async () => (await engine.stacks()).find((s) => s.name === name)?.autoUpdate
 const INSTALL = 1 // UpdateEntityFeature.INSTALL
 const hand = await mqtt.connectAsync(BROKER)
 
@@ -170,6 +173,7 @@ check(app.entity_id === `update.${name.replace(/-/g, '_')}`, `one update entity 
 check(app.state === 'off' && app.attributes.installed_version === app.attributes.latest_version, `no update yet: state "${app.state}", installed ${app.attributes.installed_version}, latest ${app.attributes.latest_version}`)
 check(/^stable@[0-9a-f]{12}, stable@[0-9a-f]{12}$/.test(app.attributes.installed_version), `the version lists the two checked services as tag and short digest, and not the opted-out one: "${app.attributes.installed_version}"`)
 check((app.attributes.supported_features & INSTALL) === 0, `with installs switched off, Home Assistant offers no Install (supported_features = ${app.attributes.supported_features})`)
+check(!(await autoSwitch()), 'with installs switched off, Home Assistant has no switch for auto-update')
 
 // 2. an update appears
 await publish(2)
@@ -215,6 +219,21 @@ check(installed.state === 'off', `the Install button works: DockGUI ran [${ranBy
 check(sawProgress, 'Home Assistant showed the update as in progress while it ran')
 check(installed.attributes.release_summary === null || installed.attributes.release_summary === '', `after the install the note about newer images is gone (release_summary = ${JSON.stringify(installed.attributes.release_summary)})`)
 
+// 4b. the auto-update switch, which comes with installs
+const toggle = await waitFor(autoSwitch, 'the auto-update switch to appear in Home Assistant')
+check(toggle.state === 'off' && (await devices()).length === 1, `with installs switched on, the stack's device has a switch for auto-update as well: ${toggle.entity_id} ("${toggle.attributes.friendly_name}"), state "${toggle.state}"`)
+const turnedOn = await api('/api/services/switch/turn_on', { entity_id: toggle.entity_id })
+await waitFor(async () => (await autoUpdate()) === true && (await autoSwitch())?.state === 'on', 'auto-update to be switched on from Home Assistant')
+check(turnedOn.ok, 'switching it on in Home Assistant switches auto-update on in DockGUI, and Home Assistant shows it as on')
+await engine.setAutoUpdate(name, false)
+await waitFor(async () => (await autoSwitch())?.state === 'off', 'Home Assistant to hear that auto-update was switched off in DockGUI')
+check(true, 'switching it off in DockGUI shows in Home Assistant')
+await api('/api/services/switch/turn_on', { entity_id: toggle.entity_id })
+await waitFor(async () => (await autoUpdate()) === true, 'auto-update to be switched on again')
+await api('/api/services/switch/turn_off', { entity_id: toggle.entity_id })
+await waitFor(async () => (await autoUpdate()) === false && (await autoSwitch())?.state === 'off', 'auto-update to be switched off from Home Assistant')
+check(true, 'switching it off in Home Assistant switches auto-update off in DockGUI')
+
 // 5. Home Assistant restarts: it announces itself and has the entities again afterwards
 await docker('compose', '-f', own, 'restart', 'homeassistant')
 await waitFor(() => birthSeen.includes('online'), 'Home Assistant to announce itself on homeassistant/status', 300_000)
@@ -225,7 +244,7 @@ check((await updates(name)).length === 1, 'after the restart the entity is there
 // 6. the stack goes away
 await engine.remove(name, name, 'check')
 await waitFor(async () => (await devices()).length === 0, 'the device to disappear from Home Assistant')
-check((await updates(name)).length === 0, 'deleting the stack removes its device and its entity from Home Assistant')
+check((await updates(name)).length === 0 && !(await autoSwitch()), 'deleting the stack removes its device and its entities from Home Assistant')
 
 await hand.endAsync()
 await adapter.close()

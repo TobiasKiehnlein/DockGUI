@@ -76,7 +76,7 @@ To put a file you prepared elsewhere in its place, use `docker compose cp dockgu
 DockGUI asks the registries whether the images in use have changed: it compares the digest of each running image with the digest its tag points to now. It does this every 6 hours and when you press "Check now". A stack with a newer image gets an "Update" badge; its Update button pulls and redeploys. DockGUI installs an update by itself only for a stack whose "Auto-update" switch is on.
 
 - Not checked: images pinned to a digest, images built on the host, and services labelled `dockgui.update-check=false`.
-- Auto-update is a switch on the stack's page, off by default and kept as `auto_update: true` in the stack's `.dockgui.yaml`. With it on, every check (scheduled or "Check now") that finds a newer image is followed by what the Update button does. A stopped stack is left alone, because updating would start it.
+- Auto-update is a switch next to the stack's Update button, off by default and kept as `auto_update: true` in the stack's `.dockgui.yaml`. With it on, every check (scheduled or "Check now") that finds a newer image is followed by what the Update button does. A stopped stack is left alone, because updating would start it.
 - A check that fails (registry down, rate limit, no access) shows as "Check failed" with the reason, never as an update.
 - Stacks that DockGUI does not manage are checked too. They get the badge but no button.
 - With `DOCKGUI_UPDATE_HIDE_STOPPED=true`, a stack that is stopped shows no update: it is listed as "Stopped", without the badge. The registries are still asked about its images, so the badge is back as soon as the stack runs.
@@ -98,7 +98,8 @@ With `DOCKGUI_MQTT_URL` set, DockGUI announces itself to Home Assistant over MQT
 - The entity shows the installed and the latest version as tag and short digest, for example `2.13@1a2b3c4d5e6f`, one per checked service.
 - Topics are under `dockgui/<docker host name>/`.
 - The Install button appears in Home Assistant only with `DOCKGUI_MQTT_INSTALL=true`. It updates the whole stack, like the Update button. It is off by default: with it on, anyone who can publish to the broker can trigger a pull and redeploy.
-- Stacks that DockGUI does not manage get a device too, but never an Install button.
+- With `DOCKGUI_MQTT_INSTALL=true` the device also has a switch "Auto-update", which is the stack's Auto-update switch in DockGUI: either one changes both. It comes with that setting because switching auto-update on has updates installed just as the Install button does.
+- Stacks that DockGUI does not manage get a device too, but never an Install button or an Auto-update switch.
 - With `DOCKGUI_UPDATE_HIDE_STOPPED=true`, the entity of a stopped stack stays in Home Assistant but shows no update until the stack runs again.
 - If Home Assistant restarts, or DockGUI does, the entities come back by themselves. A stack that is deleted disappears from Home Assistant.
 - Version 0.1.1 made an entity per service. DockGUI removes those from Home Assistant by itself when a newer version first connects to the broker.

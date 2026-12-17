@@ -37,6 +37,7 @@ The design behind this list is in [docs/design.md](docs/design.md).
 - [x] MQTT with Home Assistant auto-discovery: one device per stack, with one `update` entity for the whole stack
 - [x] Optional "Install" from Home Assistant, off by default
 - [x] Auto-update per stack: a check that finds a newer image is followed by an update
+- [x] Auto-update as a switch in Home Assistant, where installs are allowed
 
 ## Milestone 4: Images, volumes and networks
 

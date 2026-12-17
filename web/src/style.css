@@ -229,6 +229,56 @@
     color: var(--ink);
     white-space: nowrap;
   }
+  /* Update and its switch, joined into one control. */
+  .update {
+    display: inline-flex;
+  }
+  .update .btn:not(:last-child) {
+    border-radius: 11px 0 0 11px;
+  }
+  .switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 12px 8px 13px;
+    border: 1px solid var(--card-edge);
+    border-left-color: var(--line);
+    border-radius: 0 11px 11px 0;
+    background: var(--card);
+    box-shadow: var(--shadow);
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .switch[aria-checked='true'] {
+    color: var(--ink);
+  }
+  .switch i {
+    position: relative;
+    width: 30px;
+    height: 18px;
+    border-radius: 99px;
+    background: var(--faint);
+    transition: background 0.15s;
+  }
+  .switch i::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0, 8, 77, 0.3);
+    transition: transform 0.15s;
+  }
+  .switch[aria-checked='true'] i {
+    background: var(--blue);
+  }
+  .switch[aria-checked='true'] i::after {
+    transform: translateX(12px);
+  }
   .btn.primary {
     background: var(--blue);
     border-color: transparent;

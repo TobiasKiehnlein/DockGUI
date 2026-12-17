@@ -489,6 +489,29 @@ describe('messages for Home Assistant', () => {
     expect(json(mqttMessages([stack()], { ...o, install: true }), CONFIG)).toMatchObject({ command_topic: 'dockgui/nas/paperless/install', payload_install: 'install' })
   })
 
+  it('with installs switched on, adds a switch for auto-update to the same device, and says how it is set', () => {
+    const SWITCH = 'homeassistant/switch/dockgui_nas_paperless/config'
+    const AUTO = 'dockgui/nas/paperless/auto_update'
+    const m = mqttMessages([stack()], { ...o, install: true })
+    expect([...m.keys()]).toEqual([CONFIG, SWITCH, AUTO, STATE])
+    expect(json(m, SWITCH)).toEqual({
+      name: 'Auto-update',
+      unique_id: 'dockgui_nas_paperless_auto_update',
+      state_topic: AUTO,
+      command_topic: 'dockgui/nas/paperless/auto_update/set',
+      availability_topic: 'dockgui/nas/availability',
+      icon: 'mdi:autorenew',
+      entity_category: 'config',
+      dev: json(m, CONFIG).dev,
+      o: json(m, CONFIG).o,
+    })
+    expect(m.get(AUTO)).toBe('OFF')
+    expect(mqttMessages([stack({ autoUpdate: true })], { ...o, install: true }).get(AUTO)).toBe('ON')
+    // Not where DockGUI cannot update, and not without installs: switching it on is as good as pressing Install.
+    for (const [s, options] of [[stack({ autoUpdate: true }), o], [stack({ managed: false }), { ...o, install: true }], [stack({ self: true, deployedAs: 'swarm' }), { ...o, install: true }]] as const)
+      expect([...mqttMessages([s], options).keys()]).toEqual([CONFIG, STATE])
+  })
+
   it('never offers install for a stack DockGUI cannot update', () => {
     const config = (s: Stack) => JSON.stringify(json(mqttMessages([s], { ...o, install: true }), CONFIG))
     expect(config(stack({ managed: false }))).not.toContain('command_topic') // external: no compose file

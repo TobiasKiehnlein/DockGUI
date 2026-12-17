@@ -281,6 +281,7 @@ describe('Home Assistant over MQTT', () => {
   const node = `test-${id}` // keeps this run's topics apart from anything else on the broker
   const t = topics(node)
   const discovery = t.discovery(name)
+  const autoSwitch = t.autoDiscovery(name)
   // What version 0.1.1 announced for a stack: a device with an entity and a state per service.
   const legacyDevice = `homeassistant/device/${t.device(name)}/config`
   const legacyState = `${t.base}/${name}/app/state`
@@ -306,7 +307,7 @@ describe('Home Assistant over MQTT', () => {
     await publish(t.command(name), 'install', true)
     await publish(legacyDevice, JSON.stringify({ dev: { ids: t.device(name) }, cmps: { app: { p: 'update', unique_id: `${t.device(name)}_app`, state_topic: legacyState } } }), true)
     await publish(legacyState, '{"installed_version":"x"}', true)
-    await watcher.subscribeAsync([`${t.base}/#`, 'homeassistant/update/+/config', 'homeassistant/device/+/config'], { qos: 1 })
+    await watcher.subscribeAsync([`${t.base}/#`, 'homeassistant/update/+/config', 'homeassistant/switch/+/config', 'homeassistant/device/+/config'], { qos: 1 })
   })
   afterAll(async () => {
     await adapter?.close().catch(() => {})
@@ -350,9 +351,13 @@ describe('Home Assistant over MQTT', () => {
     expect(JSON.stringify(json(discovery))).not.toContain('command_topic')
     const before = lastId()
     await publish(t.command(name), 'install')
+    await publish(t.autoCommand(name), 'ON') // and no auto-update either: that would install just the same
     await sleep(2500)
     expect(engine.activity.list().filter((c) => c.id > before)).toEqual([])
     expect((await stack())!.updating).toBe(false)
+    expect((await stack())!.autoUpdate).toBe(false)
+    expect(latest.get(autoSwitch)).toBeUndefined()
+    expect(latest.get(t.autoState(name))).toBeUndefined()
   })
 
   it('sends discovery again when Home Assistant announces itself', async () => {
@@ -396,10 +401,34 @@ describe('Home Assistant over MQTT', () => {
     expect((await updateOf('app'))!.status).toBe('current')
   }, 120_000)
 
+  it('with installs switched on: offers a switch for auto-update, and follows it both ways', async () => {
+    await waitFor(() => json(autoSwitch), 15_000)
+    expect(json(autoSwitch)).toMatchObject({ name: 'Auto-update', state_topic: t.autoState(name), command_topic: t.autoCommand(name), dev: json(discovery).dev })
+    expect(latest.get(t.autoState(name))).toBe('OFF')
+    const before = lastId()
+    try {
+      await publish(t.autoCommand(name), 'yes') // not what a switch sends
+      await sleep(1500)
+      expect((await stack())!.autoUpdate).toBe(false)
+      await publish(t.autoCommand(name), 'ON')
+      await waitFor(async () => (await stack())?.autoUpdate && latest.get(t.autoState(name)) === 'ON', 15_000)
+      expect(await fs.readFile(path.join(stacksDir, name, '.dockgui.yaml'), 'utf8')).toContain('auto_update: true')
+      // Switched on in DockGUI, or by hand in the file, Home Assistant hears of it too.
+      await engine.setAutoUpdate(name, false)
+      await waitFor(() => latest.get(t.autoState(name)) === 'OFF', 15_000)
+      await engine.setAutoUpdate(name, true)
+      await waitFor(() => latest.get(t.autoState(name)) === 'ON', 15_000)
+    } finally {
+      await publish(t.autoCommand(name), 'OFF')
+    }
+    await waitFor(async () => (await stack())?.autoUpdate === false && latest.get(t.autoState(name)) === 'OFF', 15_000)
+    expect(engine.activity.list().filter((c) => c.id > before)).toEqual([]) // the switch alone runs nothing
+  }, 60_000)
+
   it('takes the device away when the stack is deleted', async () => {
     const before = lastId()
     await engine.remove(name, name, 'tester')
     await finished('rm -r', before)
-    await waitFor(() => latest.get(discovery) === '' && latest.get(t.state(name)) === '', 30_000)
+    await waitFor(() => [discovery, t.state(name), autoSwitch, t.autoState(name)].every((topic) => latest.get(topic) === ''), 30_000)
   }, 90_000)
 })
