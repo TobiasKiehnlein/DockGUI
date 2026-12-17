@@ -42,6 +42,8 @@ All settings are lines in one file: `dockgui.yml` in the data folder. Change the
 | `mqtt_username`       |               |                                                                                                                   |
 | `mqtt_password`       |               |                                                                                                                   |
 | `mqtt_install`        | `false`       | Let the Install button in Home Assistant update a stack                                                           |
+| `hook_pre_deploy` …   |               | [Webhooks](#webhooks) before and after a deploy, an update, a stop and a delete, eight in all                     |
+| `hook_timeout_seconds`| `120`         | How long a webhook's answer is waited for, at most `3600`                                                         |
 
 Register `<public URL>/auth/oidc/callback` as the redirect address with the provider.
 
@@ -101,6 +103,49 @@ With `mqtt_url` set, DockGUI announces itself to Home Assistant over MQTT. Nothi
 - With `update_hide_stopped: true`, the entity of a stopped stack stays in Home Assistant but shows no update until the stack runs again.
 - If Home Assistant restarts, or DockGUI does, the entities come back by themselves. A stack that is deleted disappears from Home Assistant.
 - Version 0.1.1 made an entity per service. DockGUI removes those from Home Assistant by itself when a newer version first connects to the broker.
+
+## Webhooks
+
+DockGUI can call an address before and after it does something to a stack, and waits for the answer. That is how something else gets its turn first: a Node-RED flow that takes a snapshot of the volumes before an update, for example.
+
+| Setting                                | Called                                                                        |
+|----------------------------------------|-------------------------------------------------------------------------------|
+| `hook_pre_deploy`, `hook_post_deploy`  | around Deploy                                                                 |
+| `hook_pre_update`, `hook_post_update`  | around Update, whoever starts it: a person, auto-update or Home Assistant     |
+| `hook_pre_stop`, `hook_post_stop`      | around Stop                                                                   |
+| `hook_pre_delete`, `hook_post_delete`  | around deleting a stack                                                       |
+
+- Each is an `http://` or `https://` address. One that is not set is not called, and nothing waits.
+- DockGUI sends a `POST` with a JSON body and waits up to `hook_timeout_seconds` for the answer.
+- A "pre" hook decides: only an answer with a 2xx status lets the action run. Any other status, no answer in time, or no connection, and the stack is left alone. An update that auto-update started is tried again at the next update check.
+- A "post" hook is called when the commands are through, also when they failed; `ok` and `exit_code` say how they ended. It is not called if the "pre" hook stopped the action, and not after DockGUI updates itself, because DockGUI is replaced in the middle of that.
+- An update calls only the update hooks, not the deploy hooks as well. Start and Restart have no hooks.
+- Each call is in the activity list like a command, shown as the `curl` that does the same, with the status and the answer as its output.
+
+The body of `hook_pre_update`:
+
+```json
+{
+  "event": "pre_update",
+  "action": "update",
+  "phase": "pre",
+  "stack": "nextcloud",
+  "dir": "/opt/stacks/nextcloud",
+  "mode": "compose",
+  "status": "running",
+  "by": "auto-update",
+  "host": "truenas",
+  "services": [{ "name": "app", "image": "nextcloud:30", "update": "available" }],
+  "volumes": ["nextcloud_data"],
+  "binds": ["/mnt/tank/nextcloud/config"],
+  "time": "2026-12-17T21:40:00.000Z"
+}
+```
+
+- `by` is the name of the person, `auto-update` or `Home Assistant`.
+- `status` and `services` are the stack as it was before the action; a "post" body repeats them and adds `"ok": true, "exit_code": 0`.
+- `volumes` are the Docker volumes the stack's containers on this host mount, `binds` the host paths mounted into them. A stack that runs nothing has none.
+- The address is the only secret there is: to keep others from calling your flow, put a token into its path or query.
 
 ## Images, volumes and networks
 

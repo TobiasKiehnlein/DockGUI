@@ -10,6 +10,7 @@ import type { LogLine, Mode, PruneKind, Snapshot, Stack, StackFiles, Validation 
 import { envNames, exportedEnv, parseValidation, scaleStep, steps, type Action, type Step, type Target } from './commands.ts'
 import { createDocker } from './docker.ts'
 import * as files from './files.ts'
+import { callHook, hookBody, isHookAction, type HookBody, type Hooks } from './hooks.ts'
 import { autoUpdateDue, buildStacks, mapToHost, NAMESPACE, PROJECT, type Container, type LocalImage, type Self, type StackDir, type Swarm, type UpdateInputs } from './model.ts'
 import { buildCacheUsage, CLEANUPS, imageUsage, listImages, listNetworks, listVolumes, volumeUsage, type StackOf } from './objects.ts'
 import { createRegistry, loadCredentials, parseImage } from './registry.ts'
@@ -37,7 +38,7 @@ const byTime = (a: LogLine, b: LogLine) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 :
  * `updateCheckHours` is how often the registries are asked on their own; 0 means only when asked.
  * `hideStoppedUpdates` shows no update for a stack that is stopped.
  */
-export async function createEngine(opts: { stacksDir: string; dataDir?: string; updateCheckHours?: number; hideStoppedUpdates?: boolean; dockerTimeoutMs?: number }) {
+export async function createEngine(opts: { stacksDir: string; dataDir?: string; updateCheckHours?: number; hideStoppedUpdates?: boolean; hooks?: Hooks; dockerTimeoutMs?: number }) {
   const stacksDir = path.resolve(opts.stacksDir)
   await fs.mkdir(stacksDir, { recursive: true })
   const runner = createRunner()
@@ -52,6 +53,8 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
   if (!endpoint.startsWith('unix://'))
     throw new Error(`DockGUI manages the host it runs on, but the docker CLI points at ${endpoint}. Refusing to start.`)
   const docker = createDocker(endpoint.slice('unix://'.length), opts.dockerTimeoutMs)
+  /** The name of the machine Docker runs on. Unlike DockGUI's own host name, it survives a new container. */
+  const node = (await docker.info().catch(() => ({ name: '' }))).name || os.hostname()
 
   const self = await detectSelf()
   async function detectSelf(): Promise<(Self & { image: string }) | null> {
@@ -74,6 +77,7 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
   // Update checks: what Docker knows the images in use by, and what the registries said about their tags.
   let everyHours = opts.updateCheckHours ?? 0
   let hideStopped = !!opts.hideStoppedUpdates
+  let hooks: Hooks = opts.hooks ?? { urls: {}, timeoutMs: 120_000 }
   const images = new Map<string, LocalImage | null>()
   const updating = new Set<string>()
   let tracked: NonNullable<UpdateInputs['tracked']> = new Map()
@@ -192,10 +196,21 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
     composeFile: stack.composeFile,
     services: stack.services.filter((s) => s.instances.some((i) => i.node) || s.replicas !== null).map((s) => s.name),
   })
-  /** Queue commands behind whatever the stack is doing, and refresh when they are through. */
-  const queue = (stack: string, plan: Step[], meta: Meta) =>
+  /**
+   * Queue commands behind whatever the stack is doing, and refresh when they are through.
+   * With hooks around them: the commands wait for the first one's answer and do not run without
+   * its yes. The second one is told how the commands ended; it is not called if they never ran.
+   */
+  const queue = (stack: string, plan: Step[], meta: Meta, around?: { pre?: HookBody; post?: HookBody }) =>
     runner
-      .enqueue(stack, () => runner.execAll(plan, meta))
+      .enqueue(stack, async () => {
+        const { urls, timeoutMs } = hooks // as set when the commands' turn comes
+        const pre = around?.pre && urls[around.pre.event]
+        if (pre && (await callHook(runner, pre, around.pre!, timeoutMs, meta)).exitCode !== 0) return
+        const exitCode = (await runner.execAll(plan, meta))?.exitCode ?? 0
+        const post = around?.post && urls[around.post.event]
+        if (post) await callHook(runner, post, { ...around.post!, ok: exitCode === 0, exit_code: exitCode, time: new Date().toISOString() }, timeoutMs, meta)
+      })
       .catch(() => {})
       .then(() => {
         images.clear() // a pull can give an image we already know a new digest
@@ -280,7 +295,10 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
       if (stack.status === 'down') plan = []
       plan.push({ argv: ['rm', '-r', stack.dir!], cwd: stacksDir })
     }
-    const done = queue(name, plan, await metaFor(stack, user))
+    // What the hooks are told is the stack as it is now, before anything is done to it.
+    const told = (phase: 'pre' | 'post') => (isHookAction(action) ? hookBody(`${phase}_${action}`, stack, containers.filter((c) => stackOf()(c) === name), user, node) : undefined)
+    // DockGUI does not live to see the end of its own update, so nothing is told after that one.
+    const done = queue(name, plan, await metaFor(stack, user), { pre: told('pre'), post: stack.self ? undefined : told('post') })
     if (action === 'update') {
       // Shown in the UI and to Home Assistant for as long as the update is queued or running.
       updating.add(name)
@@ -447,9 +465,10 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
   const firstCheck = () => scheduleCheck(Math.max(Math.min(30_000, everyHours * 1_800_000), (checkedAt ?? 0) + everyHours * 3_600_000 - Date.now()))
   firstCheck()
 
-  /** Take new settings while running: how often to check, and whether stopped stacks keep quiet about updates. */
-  async function configure(next: { updateCheckHours: number; hideStoppedUpdates: boolean }): Promise<void> {
+  /** Take new settings while running: how often to check, whether stopped stacks keep quiet about updates, and the hooks. */
+  async function configure(next: { updateCheckHours: number; hideStoppedUpdates: boolean; hooks: Hooks }): Promise<void> {
     hideStopped = next.hideStoppedUpdates
+    hooks = next.hooks
     if (next.updateCheckHours !== everyHours) {
       everyHours = next.updateCheckHours
       clearTimeout(nextCheck)
@@ -574,8 +593,7 @@ export async function createEngine(opts: { stacksDir: string; dataDir?: string; 
       const { manager, problem } = await refresh()
       return { manager, problem }
     },
-    /** The name of the machine Docker runs on. Unlike DockGUI's own host name, it survives a new container. */
-    node: (await docker.info().catch(() => ({ name: '' }))).name || os.hostname(),
+    node,
     /** The latest snapshot, and a call on every later one. Unlike `watch`, this starts no polling. */
     snapshot: () => snapshot,
     onChange(listener: (snapshot: Snapshot) => void) {

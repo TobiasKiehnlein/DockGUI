@@ -5,9 +5,11 @@ import { describe, expect, it } from 'vitest'
 import { envNames, parseValidation, steps } from '../src/engine/commands.ts'
 import { demuxer, toUnix } from '../src/engine/docker.ts'
 import { create, dirOf, scan, writeMarker } from '../src/engine/files.ts'
+import { HOOK_EVENTS, hookBody } from '../src/engine/hooks.ts'
 import { buildStacks, declared, mapToHost, type Container, type StackDir } from '../src/engine/model.ts'
 import { createRunner } from '../src/engine/runner.ts'
-import { stackName } from '../src/schema.ts'
+import { buildConfig } from '../src/config.ts'
+import { stackName, type Stack } from '../src/schema.ts'
 
 describe('.env parsing', () => {
   it('returns names for every compose-style line and never needs the values', () => {
@@ -358,5 +360,39 @@ describe('command runner', () => {
     const runner = createRunner(3)
     for (let i = 0; i < 5; i++) await runner.exec(sh('true'), meta)
     expect(runner.list().map((c) => c.id)).toEqual([3, 4, 5])
+  })
+})
+
+describe('webhooks', () => {
+  const stack = {
+    name: 'cloud', dir: '/opt/stacks/cloud', mode: 'compose', status: 'running',
+    services: [{ name: 'app', image: 'nextcloud:30', update: { status: 'available' } }, { name: 'db', image: 'postgres:17', update: null }],
+  } as unknown as Stack
+
+  it('tells a hook the stack, who asked, and what its containers mount, each once', () => {
+    const containers: Container[] = [
+      { Mounts: [{ Type: 'volume', Name: 'cloud_data', Source: '/var/lib/docker/volumes/cloud_data/_data' }, { Type: 'bind', Source: '/mnt/tank/cloud/config' }] },
+      { Mounts: [{ Type: 'volume', Name: 'cloud_db' }, { Type: 'volume', Name: 'cloud_data' }, { Type: 'bind', Source: '/mnt/tank/cloud/config' }, { Type: 'tmpfs' }] },
+      { Mounts: null },
+    ] as Container[]
+    const body = hookBody('pre_update', stack, containers, 'auto-update', 'truenas')
+    expect(body).toMatchObject({
+      event: 'pre_update', action: 'update', phase: 'pre', stack: 'cloud', dir: '/opt/stacks/cloud', mode: 'compose', status: 'running', by: 'auto-update', host: 'truenas',
+      services: [{ name: 'app', image: 'nextcloud:30', update: 'available' }, { name: 'db', image: 'postgres:17', update: null }],
+      volumes: ['cloud_data', 'cloud_db'],
+      binds: ['/mnt/tank/cloud/config'],
+    })
+    expect(Date.parse(body.time)).toBeGreaterThan(0)
+    expect(hookBody('post_delete', stack, [], 'admin', 'truenas')).toMatchObject({ event: 'post_delete', action: 'delete', phase: 'post', volumes: [], binds: [] })
+  })
+
+  it('has one setting per event, and waits two minutes unless told otherwise', () => {
+    expect(HOOK_EVENTS).toEqual(['pre_deploy', 'post_deploy', 'pre_update', 'post_update', 'pre_stop', 'post_stop', 'pre_delete', 'post_delete'])
+    expect(buildConfig({}).hooks).toEqual({ urls: {}, timeoutMs: 120_000 })
+    const all = Object.fromEntries(HOOK_EVENTS.map((event) => [`hook_${event}`, `http://nodered:1880/dockgui/${event}`]))
+    expect(buildConfig({ ...all, hook_timeout_seconds: '30' }).hooks).toEqual({ urls: Object.fromEntries(HOOK_EVENTS.map((event) => [event, `http://nodered:1880/dockgui/${event}`])), timeoutMs: 30_000 })
+    expect(() => buildConfig({ hook_pre_update: 'nodered:1880/x' })).toThrow(/^hook_pre_update: /)
+    expect(() => buildConfig({ hook_pre_update: 'ftp://nodered/x' })).toThrow(/^hook_pre_update: /)
+    expect(() => buildConfig({ hook_timeout_seconds: '0' })).toThrow(/^hook_timeout_seconds: /)
   })
 })

@@ -14,7 +14,7 @@ export type Container = {
   Status: string
   Labels: Record<string, string> | null
   Ports: { PublicPort?: number }[] | null // null, not empty, for some stopped containers
-  Mounts?: { Type?: string; Name?: string }[] | null
+  Mounts?: { Type?: string; Name?: string; Source?: string }[] | null
   NetworkSettings?: { Networks?: Record<string, { NetworkID?: string } | null> | null } | null
 }
 

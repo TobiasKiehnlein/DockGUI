@@ -22,49 +22,56 @@ export function createRunner(keep = 200) {
   const tails = new Map<string, Promise<unknown>>()
   let nextId = 1
 
-  /** Run one command now. Resolves when it has exited; never rejects. */
-  function exec(step: Step, meta: Meta): Promise<Command> {
-    return new Promise((resolve) => {
-      const command: Command = {
-        id: nextId++,
-        stack: meta.stack,
-        cwd: step.cwd,
-        argv: step.argv,
-        envNames: meta.envNames ?? [],
-        user: meta.user,
-        startedAt: Date.now(),
-        endedAt: null,
-        exitCode: null,
-        output: '',
-      }
-      commands.push(command)
-      if (commands.length > keep) commands.splice(0, commands.length - keep)
-      events.emit('activity', { type: 'start', command: { ...command } })
+  /**
+   * List something as a command and run it: `run` writes its output and resolves with its exit
+   * code. Resolves when it is through; never rejects.
+   */
+  async function record(shown: Pick<Step, 'argv' | 'cwd'>, meta: Meta, run: (output: (data: string) => void) => Promise<number>): Promise<Command> {
+    const command: Command = {
+      id: nextId++,
+      stack: meta.stack,
+      cwd: shown.cwd,
+      argv: shown.argv,
+      envNames: meta.envNames ?? [],
+      user: meta.user,
+      startedAt: Date.now(),
+      endedAt: null,
+      exitCode: null,
+      output: '',
+    }
+    commands.push(command)
+    if (commands.length > keep) commands.splice(0, commands.length - keep)
+    events.emit('activity', { type: 'start', command: { ...command } })
 
-      const output = (data: string) => {
-        command.output = (command.output + data).slice(-MAX_OUTPUT)
-        events.emit('activity', { type: 'output', id: command.id, data })
-      }
-      const end = (exitCode: number) => {
-        if (command.endedAt !== null) return
-        command.exitCode = exitCode
-        command.endedAt = Date.now()
-        events.emit('activity', { type: 'end', id: command.id, exitCode, endedAt: command.endedAt })
-        resolve(command)
-      }
-
-      const env = step.exportEnv ? { ...process.env, ...meta.env } : process.env
-      const child = spawn(step.argv[0]!, step.argv.slice(1), { cwd: step.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
-      if (step.quiet) child.stdout.resume()
-      else child.stdout.setEncoding('utf8').on('data', output)
-      child.stderr.setEncoding('utf8').on('data', output)
-      child.on('error', (e) => {
-        output(`${e.message}\n`)
-        end(127)
-      })
-      child.on('close', (code) => end(code ?? 1))
-    })
+    const output = (data: string) => {
+      command.output = (command.output + data).slice(-MAX_OUTPUT)
+      events.emit('activity', { type: 'output', id: command.id, data })
+    }
+    command.exitCode = await run(output).catch((e) => (output(`${(e as Error).message}\n`), 1))
+    command.endedAt = Date.now()
+    events.emit('activity', { type: 'end', id: command.id, exitCode: command.exitCode, endedAt: command.endedAt })
+    return command
   }
+
+  /** Run one command now. Resolves when it has exited; never rejects. */
+  const exec = (step: Step, meta: Meta): Promise<Command> =>
+    record(
+      step,
+      meta,
+      (output) =>
+        new Promise((end) => {
+          const env = step.exportEnv ? { ...process.env, ...meta.env } : process.env
+          const child = spawn(step.argv[0]!, step.argv.slice(1), { cwd: step.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+          if (step.quiet) child.stdout.resume()
+          else child.stdout.setEncoding('utf8').on('data', output)
+          child.stderr.setEncoding('utf8').on('data', output)
+          child.on('error', (e) => {
+            output(`${e.message}\n`)
+            end(127)
+          })
+          child.on('close', (code) => end(code ?? 1))
+        }),
+    )
 
   /** Run steps in order, stopping at the first that fails. Returns the last command that ran. */
   async function execAll(steps: Step[], meta: Meta): Promise<Command | undefined> {
@@ -86,5 +93,5 @@ export function createRunner(keep = 200) {
     return run
   }
 
-  return { events, exec, execAll, enqueue, list: (): Command[] => commands.map((c) => ({ ...c })) }
+  return { events, record, exec, execAll, enqueue, list: (): Command[] => commands.map((c) => ({ ...c })) }
 }

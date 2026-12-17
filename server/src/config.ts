@@ -5,7 +5,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { isMap, isScalar, parseDocument, stringify } from 'yaml'
 import { z } from 'zod'
+import { HOOK_EVENTS, type Hooks } from './engine/hooks.ts'
 
+const hook = z.url({ protocol: /^https?$/ }).optional() // asked with a POST, and waited for
 const flag = z.enum(['true', 'false', '1', '0']).default('false').transform((v) => v === 'true' || v === '1')
 
 // The names are the ones written in the file.
@@ -29,6 +31,16 @@ const settings = z.object({
   mqtt_username: z.string().optional(),
   mqtt_password: z.string().optional(),
   mqtt_install: flag, // let Home Assistant start an update
+  // Webhooks before and after what is done to a stack. The names are HOOK_EVENTS with "hook_" in front.
+  hook_pre_deploy: hook,
+  hook_post_deploy: hook,
+  hook_pre_update: hook,
+  hook_post_update: hook,
+  hook_pre_stop: hook,
+  hook_post_stop: hook,
+  hook_pre_delete: hook,
+  hook_post_delete: hook,
+  hook_timeout_seconds: z.coerce.number().min(1).max(3600).default(120), // how long an answer is waited for
 })
 
 const env = z.object({
@@ -97,7 +109,7 @@ export function parseSettings(text: string, file = FILE): Settings {
   return out
 }
 
-const NUMBERS: SettingName[] = ['port', 'update_check_hours']
+const NUMBERS: SettingName[] = ['port', 'update_check_hours', 'hook_timeout_seconds']
 const FLAGS: SettingName[] = ['hide_local_login', 'update_hide_stopped', 'mqtt_install']
 
 /**
@@ -170,6 +182,7 @@ export function buildConfig(values: Settings, at: { dataDir?: string; version?: 
     updateCheckHours: s.update_check_hours,
     hideStoppedUpdates: s.update_hide_stopped,
     mqtt,
+    hooks: { urls: Object.fromEntries(HOOK_EVENTS.flatMap((event) => (s[`hook_${event}`] ? [[event, s[`hook_${event}`]]] : []))), timeoutMs: s.hook_timeout_seconds * 1000 } as Hooks,
     version: at.version ?? env.shape.DOCKGUI_VERSION.parse(undefined),
     settings: values, // as they were read, to tell later whether the file has changed
   }

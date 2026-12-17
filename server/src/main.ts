@@ -47,7 +47,7 @@ if (command === 'hash-password') {
   } catch (e) {
     console.warn(`Could not put an empty settings file into the data folder: ${(e as Error).message}`) // a convenience, so no reason not to start
   }
-  const engine = await createEngine({ stacksDir: config.stacksDir, dataDir: config.dataDir, updateCheckHours: config.updateCheckHours, hideStoppedUpdates: config.hideStoppedUpdates })
+  const engine = await createEngine({ stacksDir: config.stacksDir, dataDir: config.dataDir, updateCheckHours: config.updateCheckHours, hideStoppedUpdates: config.hideStoppedUpdates, hooks: config.hooks })
   const server = await createApp(config, engine, { reload: () => live.reload() })
   const live = followSettings({ config, engine, server }) // MQTT, and every later change to the settings file
   server.listen(config.port, () => console.log(`DockGUI is listening on port ${config.port}. Stacks: ${config.stacksDir}`))

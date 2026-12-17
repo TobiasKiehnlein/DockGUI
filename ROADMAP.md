@@ -52,6 +52,7 @@ The design behind this list is in [docs/design.md](docs/design.md).
 - [x] Every setting in `dockgui.yml` in the data folder; no setting is an environment variable any more
 - [x] DockGUI follows the file: a change applies without a restart, except the stacks folder and the port
 - [x] A settings page that edits the file, keeps its comments and never shows a secret
+- [x] Webhooks before and after a deploy, an update, a stop and a delete; the action waits for the one before it
 
 ## Wanted later
 

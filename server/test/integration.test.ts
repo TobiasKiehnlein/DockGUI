@@ -2,7 +2,7 @@
 // The Docker context is pinned to desktop-linux in vitest.config.ts and checked in test/setup.ts.
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
-import type http from 'node:http'
+import http from 'node:http'
 import net from 'node:net'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -571,6 +571,107 @@ describe('over HTTP', () => {
     expect(await attempt('wrong')).toBe('TOO_MANY_REQUESTS')
     expect(await attempt(PASSWORD)).toBe('TOO_MANY_REQUESTS') // even the right password has to wait
   })
+})
+
+describe('webhooks', () => {
+  // A stand-in for the Node-RED flow: it keeps what it is sent, and answers as the test tells it to.
+  const calls: { path: string; type: string | undefined; body: any }[] = []
+  let answer = { status: 200, text: '', afterMs: 0 }
+  let flow: http.Server
+  let url: string
+  const hooks = (urls: Record<string, string>, timeoutMs = 5000) => engine.configure({ updateCheckHours: 0, hideStoppedUpdates: false, hooks: { urls, timeoutMs } })
+  const since = (id: number) => commands().filter((c) => c.id > id)
+
+  beforeAll(async () => {
+    flow = http.createServer(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      calls.push({ path: req.url!, type: req.headers['content-type'], body: JSON.parse(body) })
+      await sleep(answer.afterMs)
+      res.writeHead(answer.status).end(answer.text)
+    })
+    await new Promise<void>((resolve) => flow.listen(0, '127.0.0.1', resolve))
+    url = `http://127.0.0.1:${(flow.address() as net.AddressInfo).port}`
+  })
+  afterAll(async () => {
+    flow?.closeAllConnections()
+    flow?.close()
+    await hooks({})
+  })
+
+  it('asks before and tells after, says which stack and what it mounts, and waits for the answer', async () => {
+    await hooks({ pre_stop: `${url}/pre`, post_stop: `${url}/post` })
+    answer = { status: 200, text: 'snapshot taken', afterMs: 600 }
+    const before = lastId()
+    await engine.act(name, 'stop', 'tester')
+    await finished('/post', before)
+    const [pre, stop, post] = since(before)
+    expect(pre).toMatchObject({ exitCode: 0, user: 'tester', output: 'HTTP 200\nsnapshot taken\n' })
+    expect(pre!.argv).toEqual(['curl', '-fsS', '-m', '5', '-H', 'Content-Type: application/json', '-d', JSON.stringify(calls[0]!.body), `${url}/pre`]) // shown as the curl that does the same
+    expect(stop).toMatchObject({ exitCode: 0, argv: ['docker', 'compose', 'stop'] })
+    expect(stop!.startedAt - pre!.startedAt).toBeGreaterThanOrEqual(600) // the stack was left alone until the answer came
+    expect(post!.startedAt).toBeGreaterThanOrEqual(stop!.endedAt!)
+
+    expect(calls.map((c) => c.path)).toEqual(['/pre', '/post'])
+    expect(calls[0]).toMatchObject({ type: 'application/json' })
+    expect(calls[0]!.body).toMatchObject({
+      event: 'pre_stop', action: 'stop', phase: 'pre', stack: name, dir: path.join(stacksDir, name), mode: 'compose', status: 'running', by: 'tester',
+      services: [{ name: 'ticker', image: 'busybox:stable' }], volumes: [], binds: [],
+    })
+    expect(calls[0]!.body.host).toBeTruthy()
+    expect(calls[0]!.body).not.toHaveProperty('ok')
+    expect(calls[1]!.body).toMatchObject({ event: 'post_stop', phase: 'post', stack: name, ok: true, exit_code: 0 })
+    expect(JSON.stringify(calls)).not.toContain(SECRET) // nothing from .env
+    await waitFor(async () => (await stack())?.status === 'stopped')
+  }, 60_000)
+
+  it('leaves the stack alone when the hook before says no, does not answer in time, or cannot be reached', async () => {
+    calls.length = 0
+    await hooks({ pre_deploy: `${url}/pre`, post_deploy: `${url}/post` })
+    answer = { status: 500, text: 'no snapshot today', afterMs: 0 }
+    let before = lastId()
+    await engine.act(name, 'deploy', 'tester')
+    expect(await finished('/pre', before)).toMatchObject({ exitCode: 22, output: 'HTTP 500\nno snapshot today\n' })
+
+    await hooks({ pre_deploy: `${url}/pre`, post_deploy: `${url}/post` }, 300)
+    answer = { status: 200, text: '', afterMs: 1500 }
+    before = lastId()
+    await engine.act(name, 'deploy', 'tester')
+    expect(await finished('/pre', before)).toMatchObject({ exitCode: 28, output: 'No answer within 0.3 seconds\n' })
+
+    await hooks({ pre_deploy: 'http://127.0.0.1:9/pre' }) // nothing listens there
+    before = lastId()
+    await engine.act(name, 'deploy', 'tester')
+    expect((await finished(':9/pre', before)).exitCode).toBe(7)
+
+    await sleep(1500)
+    expect(commands().filter((c) => c.argv[0] === 'docker' && c.id > before - 2)).toEqual([]) // no deploy
+    expect(calls.map((c) => c.path)).toEqual(['/pre', '/pre']) // and nothing told afterwards
+    expect((await stack())?.status).toBe('stopped')
+  }, 60_000)
+
+  it('goes on after a yes, and calls nothing for an action that has no hook set', async () => {
+    calls.length = 0
+    await hooks({ pre_deploy: `${url}/pre`, post_deploy: `${url}/post` })
+    answer = { status: 204, text: '', afterMs: 0 }
+    let before = lastId()
+    await engine.act(name, 'deploy', 'tester')
+    await finished('/post', before)
+    expect(since(before).map((c) => c.argv.slice(0, 3).join(' '))).toEqual(['curl -fsS -m', 'docker compose up', 'curl -fsS -m'])
+    expect(calls.map((c) => [c.body.event, c.body.status, c.body.ok])).toEqual([['pre_deploy', 'stopped', undefined], ['post_deploy', 'stopped', true]])
+    await waitFor(async () => (await stack())?.status === 'running')
+
+    before = lastId()
+    await engine.act(name, 'restart', 'tester')
+    await finished('compose restart', before)
+    await engine.act(name, 'stop', 'tester')
+    await finished('compose stop', before)
+    await engine.act(name, 'start', 'tester')
+    await finished('compose start', before)
+    expect(since(before).map((c) => c.argv[0])).toEqual(['docker', 'docker', 'docker'])
+    expect(calls).toHaveLength(2)
+    await waitFor(async () => (await stack())?.status === 'running')
+  }, 90_000)
 })
 
 describe('deleting', () => {

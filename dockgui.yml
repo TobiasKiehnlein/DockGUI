@@ -34,3 +34,17 @@ mqtt_username: null
 mqtt_password: null
 # Lets the Install button in Home Assistant pull and redeploy a stack.
 mqtt_install: null          # false
+
+# Webhooks: DockGUI sends a POST with JSON (the stack, the action, who asked, volumes and mounts)
+# and waits for the answer. Without a 2xx answer to a "pre" hook, the action does not run.
+# A "post" hook is also told whether the action worked.
+hook_pre_deploy: null       # http://nodered:1880/dockgui/pre-deploy
+hook_post_deploy: null
+hook_pre_update: null       # also before an update that auto-update or Home Assistant starts
+hook_post_update: null
+hook_pre_stop: null
+hook_post_stop: null
+hook_pre_delete: null
+hook_post_delete: null
+# How long an answer is waited for, in seconds.
+hook_timeout_seconds: null  # 120

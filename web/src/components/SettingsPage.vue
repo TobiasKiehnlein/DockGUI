@@ -53,6 +53,21 @@ const SECTIONS: { title: string; about: string; fields: Field[] }[] = [
       { name: 'mqtt_install', label: 'Let Home Assistant install updates', kind: 'flag', help: 'Also lets it switch auto-update per stack. Anyone who can publish to the broker can then do the same.' },
     ],
   },
+  {
+    title: 'Webhooks',
+    about: 'Addresses DockGUI calls before and after it does something to a stack, a Node-RED flow that takes snapshots for example. It sends a POST with JSON (the stack, the action, who asked, its volumes and mounts) and waits for the answer.',
+    fields: [
+      { name: 'hook_pre_deploy', label: 'Before a deploy', placeholder: 'http://nodered:1880/dockgui/pre-deploy', help: 'Without an answer of 2xx the deploy does not run. The same holds for every “before” hook.' },
+      { name: 'hook_post_deploy', label: 'After a deploy', help: 'Also told whether it worked, as is every “after” hook.' },
+      { name: 'hook_pre_update', label: 'Before an update', help: 'Also before an update that auto-update or Home Assistant starts.' },
+      { name: 'hook_post_update', label: 'After an update', help: 'Not called after DockGUI updates itself.' },
+      { name: 'hook_pre_stop', label: 'Before a stop', help: '' },
+      { name: 'hook_post_stop', label: 'After a stop', help: 'The moment for a snapshot of data that must not change meanwhile.' },
+      { name: 'hook_pre_delete', label: 'Before a stack is deleted', help: 'The last chance to keep a copy of the folder.' },
+      { name: 'hook_post_delete', label: 'After a stack is deleted', help: '' },
+      { name: 'hook_timeout_seconds', label: 'Wait for an answer', placeholder: '120', kind: 'number', unit: 'seconds', help: 'After that the hook counts as failed. At most 3600.' },
+    ],
+  },
 ]
 const FIELDS = SECTIONS.flatMap((s) => s.fields)
 

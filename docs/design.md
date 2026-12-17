@@ -247,6 +247,7 @@ Every setting is a line in `dockgui.yml` in the data folder; exact names are fix
 - update-check interval in hours (default 6; 0 means only on request)
 - whether a stopped stack shows its updates (default: it does)
 - MQTT broker address, user name and password, and whether Home Assistant may install updates
+- webhook addresses before and after a deploy, an update, a stop and a delete, and how long an answer is waited for (default 120 s)
 
 The environment says two things only: where the data folder is (`DOCKGUI_DATA_DIR`), because the file is found through it, and which build this is (`DOCKGUI_VERSION`, written by the image build). Settings were environment variables once. One that is still set stops DockGUI at start, with the variable and the line it becomes in the message: ignoring a password hash or "hide the local login" without a word would open the door.
 
@@ -341,6 +342,17 @@ How it is built:
 - Auto-update: with installs switched on, a stack DockGUI can update also announces a `switch` on `homeassistant/switch/<id>/config`, for the same device, with the entity category `config`. Its state is `ON` or `OFF` on `dockgui/<host>/<stack>/auto_update`, and Home Assistant sends the wish to `…/auto_update/set`. It is tied to the install setting because switching auto-update on is as good as pressing Install at every check; without that setting the switch is not announced and its commands are ignored, as are retained ones always. The switch writes the stack's `.dockgui.yaml`, like the switch on the stack's page, and a change made there shows in Home Assistant.
 - An install updates the whole stack, because that is what the Update button does. While it runs, the entity reports `in_progress`. The command shows in the activity drawer as triggered by "Home Assistant".
 - Install is offered only for stacks DockGUI can update: not for external stacks.
+
+## Webhooks
+
+Other tools get a turn before and after DockGUI changes a stack: a flow that takes snapshots before an update, say. There is a "pre" and a "post" address for each of deploy, update, stop and delete, all of them settings; start and restart change neither images nor data and have none.
+
+- The call is part of the stack's queued job, so it is in order with the commands and nothing else touches the stack while it waits. DockGUI sends a `POST` with JSON and waits for the answer, up to the timeout from the settings.
+- The "pre" hook decides. Only a 2xx answer lets the commands run; otherwise the job ends there. The "post" hook is told how the commands ended (`ok`, `exit_code`) and is also called when they failed. It is not called when the "pre" hook stopped the job, and not after DockGUI's own update, which DockGUI does not live to see the end of.
+- An update calls the update hooks only. Auto-update and Home Assistant go through the same job, so their updates wait for the hook like any other; `by` in the body says who asked.
+- The body names the stack as it was when the action was asked for: name, folder, mode, status, services with their images, and what its containers on this host mount (Docker volumes by name, bind mounts by host path). Nothing from `.env` is in it.
+- Each call is listed with the commands, as the `curl` that does the same and with the answer as its output, because principle 3 holds for it too: what DockGUI does is visible. The exit codes are curl's (22: not a 2xx, 28: no answer in time, 7: no connection). DockGUI makes the request itself; the image has no curl.
+- The hooks are read when the job's turn comes, so a change to the settings applies to jobs that are still waiting.
 
 ## Milestones
 
